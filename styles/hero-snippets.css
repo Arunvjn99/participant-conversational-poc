@@ -1,0 +1,81 @@
+/**
+ * Modern Dashboard CSS Snippets
+ * Betterment/Wealthfront/Stripe aesthetic
+ * Copy/paste ready CSS for gradient, shadow, and CTA styles
+ */
+
+/* Glass Card Background */
+.hero-gradient {
+  background: linear-gradient(135deg, rgba(233, 243, 255, 0.65), rgba(240, 255, 250, 0.55));
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+/* Glass Card Base */
+.glass-card {
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.8);
+}
+
+/* Hero Card Shadow */
+.hero-shadow {
+  box-shadow: 0 12px 32px rgba(11, 88, 255, 0.06);
+}
+
+.hero-shadow-hover {
+  box-shadow: 0 16px 40px rgba(11, 88, 255, 0.08);
+  transition: box-shadow 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Soft Shadow for Cards */
+.soft-shadow {
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.04);
+}
+
+/* CTA Button Glow on Focus */
+.cta-glow:focus {
+  box-shadow: 0 8px 24px rgba(10, 43, 107, 0.12);
+  outline: none;
+}
+
+.cta-glow:focus-visible {
+  outline: 2px solid #0A2B6B;
+  outline-offset: 2px;
+}
+
+/* Inset Highlight for Cards */
+.hero-inset-highlight {
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.02);
+}
+
+/* Donut Animation */
+@keyframes donut-fill {
+  from {
+    stroke-dashoffset: 100;
+  }
+  to {
+    stroke-dashoffset: var(--target-offset);
+  }
+}
+
+.donut-path {
+  transition: stroke-dashoffset 1.5s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Progress Bar Animation */
+.progress-bar-fill {
+  transition: width 1s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Metric Tile Hover */
+.metric-tile-hover {
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.metric-tile-hover:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+}
+

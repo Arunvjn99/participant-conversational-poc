@@ -1,0 +1,186 @@
+{
+  "user": {
+    "firstName": "Satish",
+    "lastName": "Johnson",
+    "age": 32,
+    "retirementAge": 65,
+    "salary": 75000,
+    "currentBalance": 125000,
+    "vestedBalance": 98000,
+    "riskProfile": "moderate",
+    "contributionPct": 6
+  },
+  "plans": [
+    {
+      "id": "plan-1",
+      "name": "Traditional 401(k)",
+      "type": "401(k)",
+      "totalBalance": 125000,
+      "vestedBalance": 98000,
+      "contributionPct": 6,
+      "employerMatch": "50% up to 6%",
+      "matchPct": 4,
+      "tag": "Regular Plan",
+      "returns": {
+        "5Y": [95000, 98000, 102000, 110000, 125000],
+        "1Y": [110000, 112000, 115000, 120000, 125000],
+        "6M": [120000, 121000, 122500, 123500, 124000, 125000]
+      }
+    },
+    {
+      "id": "plan-2",
+      "name": "Roth 401(k)",
+      "type": "Roth 401(k)",
+      "totalBalance": 45000,
+      "vestedBalance": 45000,
+      "contributionPct": 3,
+      "employerMatch": "50% up to 6%",
+      "matchPct": 3,
+      "tag": "Post-Tax",
+      "returns": {
+        "5Y": [35000, 38000, 40000, 42000, 45000],
+        "1Y": [42000, 43000, 44000, 44500, 45000],
+        "6M": [44500, 44600, 44700, 44800, 44900, 45000]
+      }
+    },
+    {
+      "id": "plan-3",
+      "name": "Health Savings Account",
+      "type": "HSA",
+      "totalBalance": 36992,
+      "vestedBalance": 36992,
+      "contributionPct": 2,
+      "employerMatch": "Employer Contrib.",
+      "matchPct": 1,
+      "tag": "HSA",
+      "returns": {
+        "5Y": [25000, 28000, 30000, 33000, 36992],
+        "1Y": [34000, 34500, 35000, 36000, 36992],
+        "6M": [36000, 36200, 36400, 36600, 36800, 36992]
+      }
+    },
+    {
+      "id": "plan-4",
+      "name": "457(b) Plan",
+      "type": "457(b)",
+      "totalBalance": 28000,
+      "vestedBalance": 28000,
+      "contributionPct": 4,
+      "employerMatch": "No Match",
+      "matchPct": 0,
+      "tag": "Deferred Comp",
+      "returns": {
+        "5Y": [18000, 20000, 22000, 25000, 28000],
+        "1Y": [26000, 26500, 27000, 27500, 28000],
+        "6M": [27500, 27600, 27700, 27800, 27900, 28000]
+      }
+    }
+  ],
+  "recentTransactions": [
+    {
+      "id": "t1",
+      "type": "debit",
+      "merchant": "Loan Repayment",
+      "category": "Loan",
+      "amount": 343,
+      "date": "2025-04-21T14:32:00Z",
+      "runningBalance": 150123
+    },
+    {
+      "id": "t2",
+      "type": "debit",
+      "merchant": "Loan Repayment",
+      "category": "Loan",
+      "amount": 343,
+      "date": "2025-03-21T14:32:00Z",
+      "runningBalance": 150466
+    },
+    {
+      "id": "t3",
+      "type": "credit",
+      "merchant": "Dividend Credit",
+      "category": "Dividend",
+      "amount": 102,
+      "date": "2025-01-21T11:32:00Z",
+      "runningBalance": 150809
+    },
+    {
+      "id": "t4",
+      "type": "credit",
+      "merchant": "Employer Match",
+      "category": "Match",
+      "amount": 250,
+      "date": "2025-01-01T09:00:00Z",
+      "runningBalance": 151059
+    },
+    {
+      "id": "t5",
+      "type": "debit",
+      "merchant": "Fee",
+      "category": "Fee",
+      "amount": 12,
+      "date": "2024-12-15T08:10:00Z",
+      "runningBalance": 151071
+    },
+    {
+      "id": "t6",
+      "type": "credit",
+      "merchant": "Contribution",
+      "category": "Contribution",
+      "amount": 220,
+      "date": "2024-12-01T07:00:00Z",
+      "runningBalance": 151291
+    }
+  ],
+  "learningResources": [
+    {
+      "id": "learn-1",
+      "title": "Understanding Your 401(k)",
+      "duration": "5 min",
+      "thumbnail": "https://images.unsplash.com/photo-1554224155-6726b3ff858f?w=400",
+      "type": "article",
+      "summary": "Learn the basics of 401(k) plans, how they work, and how to maximize your retirement savings."
+    },
+    {
+      "id": "learn-2",
+      "title": "Investment Basics",
+      "duration": "8 min",
+      "thumbnail": "https://images.unsplash.com/photo-1460925895917-afdab827c52f?w=400",
+      "type": "video",
+      "summary": "A comprehensive guide to understanding stocks, bonds, and asset allocation strategies."
+    },
+    {
+      "id": "learn-3",
+      "title": "Maximizing Employer Match",
+      "duration": "4 min",
+      "thumbnail": "https://images.unsplash.com/photo-1551288049-bebda4e38f71?w=400",
+      "type": "article",
+      "summary": "Discover how to take full advantage of your employer's matching contributions."
+    }
+  ],
+  "goals": {
+    "targetRetirementIncome": 60000,
+    "projectedRetirementIncome": 45000,
+    "replacementRate": 75,
+    "socialSecurityEstimate": 18000,
+    "otherIncome": 5000
+  },
+  "metrics": {
+    "readinessScore": 72,
+    "contributionRate": 6,
+    "peerAverage": 8.5,
+    "allocationDrift": 3.2,
+    "feesAnnual": 125.50,
+    "emergencyFundMonths": 4.5,
+    "beneficiaryStatus": "complete"
+  },
+  "aiDigest": {
+    "month": "November 2024",
+    "highlights": [
+      "Your contributions totaled $1,500 this month",
+      "Market gains added $1,250 to your balance",
+      "Employer match contributed $562.50",
+      "Total fees: $10.45"
+    ]
+  }
+}

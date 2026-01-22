@@ -1,0 +1,29 @@
+{
+  "font": {
+    "heading": "Montserrat, 600",
+    "body": "Open Sans, 400"
+  },
+  "color": {
+    "primary": "#0A2B6B",
+    "accent": "#00B37E",
+    "neutral-100": "#F6F8FA",
+    "neutral-300": "#E6E9EE",
+    "neutral-600": "#6B7280",
+    "success": "#16A34A"
+  },
+  "radius": {
+    "card": 12
+  },
+  "spacing": {
+    "xs": 4,
+    "s": 8,
+    "m": 16,
+    "l": 24,
+    "xl": 32,
+    "xxl": 48
+  },
+  "shadow": {
+    "card": "0 10px 40px rgba(0,0,0,0.08)"
+  }
+}
+
