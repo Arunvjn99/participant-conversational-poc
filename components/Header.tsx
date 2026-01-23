@@ -30,6 +30,7 @@ interface HeaderProps {
 
 const DEFAULT_NAV_ITEMS: NavItem[] = [
   { key: 'dashboard', label: 'Dashboard' },
+  { key: 'assistant', label: 'Assistant' },
   { key: 'enrollment', label: 'Enrollment' },
   { key: 'profile', label: 'Profile' },
   { key: 'transactions', label: 'Transactions' },

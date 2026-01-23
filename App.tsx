@@ -156,6 +156,8 @@ const App: React.FC = () => {
       case AppStep.DASHBOARD_PRE:
       case AppStep.DASHBOARD_POST:
         return 'dashboard';
+      case AppStep.VOICE_MODE:
+        return 'assistant';
       case AppStep.PLAN_SELECTION:
       case AppStep.ONBOARDING:
         return 'enrollment';
@@ -171,15 +173,14 @@ const App: React.FC = () => {
   };
 
   const handleNavChange = (key: string) => {
-    // For now, only dashboard is implemented, so other nav items are no-ops
     if (key === 'dashboard' && user.isLoggedIn) {
-      // Navigate to dashboard if not already there
       if (user.step !== AppStep.DASHBOARD_PRE && user.step !== AppStep.DASHBOARD_POST) {
         setUser({ ...user, step: AppStep.DASHBOARD_POST });
       }
+    } else if (key === 'assistant' && user.isLoggedIn) {
+      setUser({ ...user, step: AppStep.VOICE_MODE });
     }
-    // TODO: Implement navigation for other menu items as they are completed
-    // enrollment, profile, transactions, account-statements, investment-portfolio
+    // TODO: enrollment, profile, transactions, account-statements, investment-portfolio
   };
 
   // --- HEADER ACTION HANDLERS ---

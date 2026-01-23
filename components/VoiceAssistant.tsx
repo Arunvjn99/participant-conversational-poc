@@ -97,6 +97,7 @@ export default function VoiceAssistant() {
   // Loan application agent state
   const [loanState, setLoanState] = useState<LoanState | null>(null);
   const [isApplyingForLoan, setIsApplyingForLoan] = useState(false);
+  const [pendingLoanConfirmation, setPendingLoanConfirmation] = useState(false);
   
   /**
    * Active Mode State
@@ -266,11 +267,21 @@ export default function VoiceAssistant() {
     return /enroll|start enrollment|begin enrollment|sign up|join the plan|new enrollment/i.test(text);
   };
 
+  // Check if user wants to start loan application (direct or indirect).
+  // Indirect phrases (e.g. "access my 401k money") still require explicit confirmation
   // Check if user wants to start loan application
-  const checkLoanIntent = (input: string): boolean => {
+  // Returns { isDirect: true } for explicit intents (can start immediately)
+  // Returns { isIndirect: true } for indirect phrases (requires confirmation)
+  // Indirect phrases like "borrow from my retirement" require explicit confirmation
+  // before starting the loan flow to ensure user intent is clear.
+  const checkLoanIntent = (input: string): { isDirect: boolean; isIndirect: boolean } => {
     const text = input.toLowerCase();
-    // Check for loan application intent (not just loan questions)
-    return /apply for loan|start loan|loan application|want to borrow|need a loan|get a loan/i.test(text);
+    const direct = /apply for loan|start loan|loan application|want to borrow|need a loan|get a loan|i want a loan|i need a loan|i want to apply for a loan/i;
+    const indirect = /borrow from my retirement|access my 401k|access my 401k money|need cash urgently|borrow from 401k|get money from 401k|get money from my 401k|take money from my 401k|use my 401k|access retirement|borrow from retirement/i;
+    return {
+      isDirect: direct.test(text),
+      isIndirect: indirect.test(text),
+    };
   };
 
   /**
@@ -382,15 +393,27 @@ Focus ONLY on US retirement topics.`
   /**
    * Get AI Response - Main Routing Function
    * 
-   * Routing Decision Logic:
-   * 1. If scripted agent is active (LOAN or ENROLLMENT) → route to agent ONLY
-   * 2. If no scripted flow active (NONE) → route to Gemini API
+   * Enforced Routing Priority:
+   * a) Active loan flow → loan agent ONLY (no Gemini)
+   * b) Active enrollment flow → enrollment agent ONLY (no Gemini)
+   * c) No active flow → Gemini fallback
    * 
-   * Why scripted flows must remain deterministic:
-   * - Enrollment and loan flows have strict regulatory requirements
+   * Why loan flows must be deterministic:
+   * - Financial transactions require regulatory compliance
    * - Must collect specific information in a fixed order
    * - Cannot allow AI to skip steps or modify workflow
-   * - Ensures compliance and data accuracy
+   * - Ensures data accuracy and auditability
+   * 
+   * Why Gemini is sandboxed as read-only fallback:
+   * - Gemini responses are non-deterministic (same input ≠ same output)
+   * - Cannot modify application state or interfere with workflows
+   * - Only used when no scripted flow is active (activeMode === 'NONE')
+   * - Provides informational answers only, never transactional guidance
+   * 
+   * State Safety:
+   * - Gemini responses never modify application state
+   * - Scripted flows always take priority over Gemini
+   * - Unrelated questions during active flows handled by agents (not Gemini)
    */
   const getAIResponse = async (input: string, conversationHistory: Message[]): Promise<string> => {
     const activeMode = getActiveMode();
@@ -398,11 +421,21 @@ Focus ONLY on US retirement topics.`
     console.log('🤖 getAIResponse called for:', input);
     console.log('📋 Active mode:', activeMode);
     
-    // ROUTING RULE 1: If scripted agent is active, route to agent ONLY
+    // ROUTING PRIORITY a): Active loan flow → loan agent ONLY
     // Do NOT call Gemini during active flows - scripted flows take priority
+    // Loan agent handles: financial advice refusals, unrelated questions, cancel/exit
     if (activeMode === 'LOAN' && loanState) {
       console.log('💵 Routing to loan application agent (scripted flow active)');
       const response = getLoanResponse(loanState, input);
+      
+      // Handle cancellation: clear loan state and mode
+      if (response.isCancelled) {
+        setIsApplyingForLoan(false);
+        setLoanState(null);
+        setPendingLoanConfirmation(false);
+        return response.message;
+      }
+      
       setLoanState(response.nextState);
       
       // Check if loan application is complete
@@ -411,9 +444,11 @@ Focus ONLY on US retirement topics.`
         setLoanState(null);
       }
       
+      // Ensure Gemini responses never modify state - only agent responses do
       return response.message;
     }
     
+    // ROUTING PRIORITY b): Active enrollment flow → enrollment agent ONLY
     if (activeMode === 'ENROLLMENT' && enrollmentState) {
       console.log('📝 Routing to enrollment agent (scripted flow active)');
       const response = getEnrollmentResponse(enrollmentState, input);
@@ -425,20 +460,55 @@ Focus ONLY on US retirement topics.`
         setEnrollmentState(null);
       }
       
+      // Ensure Gemini responses never modify state - only agent responses do
       return response.message;
     }
     
-    // ROUTING RULE 2: Check if user wants to start a scripted flow
-    // Only check when activeMode === 'NONE'
-    if (activeMode === 'NONE') {
-      // Check if user wants to start loan application
-      if (checkLoanIntent(input)) {
-        console.log('🎯 Starting loan application flow (scripted)');
+    // ROUTING PRIORITY c): Handle pending loan confirmation (indirect intent requires explicit confirmation)
+    // This happens when user said something like "borrow from my retirement" and we asked for confirmation
+    // We're waiting for "yes" or "no" before starting the loan flow
+    if (pendingLoanConfirmation) {
+      const normalizedInput = input.toLowerCase().trim();
+      // Check for positive confirmation
+      if (/^(yes|yeah|yep|sure|okay|ok|start|begin|go ahead|proceed|continue|let's do it|i want to|i'd like to)/i.test(normalizedInput)) {
+        setPendingLoanConfirmation(false);
+        console.log('🎯 User confirmed loan intent, starting loan application flow');
         const initialState = createInitialLoanState();
         const response = getLoanResponse(initialState, "yes");
         setIsApplyingForLoan(true);
         setLoanState(response.nextState);
         return response.message;
+      }
+      // Check for negative response
+      if (/^(no|nope|not|don't|can't|cannot|never mind|forget it|not interested|change my mind)/i.test(normalizedInput)) {
+        setPendingLoanConfirmation(false);
+        return "No problem. If you change your mind, just say 'I want to apply for a loan' to get started.";
+      }
+      // Unclear response - ask again
+      return "Would you like to start a loan application? Say 'yes' to continue or 'no' to cancel.";
+    }
+    
+    // ROUTING PRIORITY d): Check if user wants to start a scripted flow
+    // Only check when activeMode === 'NONE' and not pending confirmation
+    if (activeMode === 'NONE') {
+      // Check loan intent (direct vs indirect)
+      const loanIntent = checkLoanIntent(input);
+      
+      // Direct intent: start loan flow immediately
+      if (loanIntent.isDirect) {
+        console.log('🎯 Starting loan application flow (direct intent)');
+        const initialState = createInitialLoanState();
+        const response = getLoanResponse(initialState, "yes");
+        setIsApplyingForLoan(true);
+        setLoanState(response.nextState);
+        return response.message;
+      }
+      
+      // Indirect intent: require explicit confirmation
+      if (loanIntent.isIndirect) {
+        console.log('🎯 Indirect loan intent detected, requesting confirmation');
+        setPendingLoanConfirmation(true);
+        return "It sounds like you might want to borrow from your 401(k). Would you like to start a loan application? Say 'yes' to continue or 'no' to cancel.";
       }
       
       // Check if user wants to start enrollment
@@ -451,7 +521,13 @@ Focus ONLY on US retirement topics.`
         return response.message;
       }
       
-      // ROUTING RULE 3: No scripted flow active → use Gemini as fallback
+      // ROUTING PRIORITY e): No scripted flow active → use Gemini as fallback
+      // Gemini is read-only - never modifies state, only provides information
+      // Why Gemini is sandboxed as read-only fallback:
+      // - Gemini responses are non-deterministic (same input ≠ same output)
+      // - Cannot modify application state or interfere with workflows
+      // - Only used when no scripted flow is active (activeMode === 'NONE')
+      // - Provides informational answers only, never transactional guidance
       console.log('🤖 No scripted flow active, using Gemini API (fallback)');
       return await callGeminiAPI(input, conversationHistory);
     }
@@ -1037,6 +1113,7 @@ Focus ONLY on US retirement topics.`
             setEnrollmentState(null);
             setIsApplyingForLoan(false);
             setLoanState(null);
+            setPendingLoanConfirmation(false);
             window.speechSynthesis.cancel();
           }}
           className={`
