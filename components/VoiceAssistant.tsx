@@ -19,25 +19,14 @@ declare global {
   }
 }
 
-// Chrome uses webkitSpeechRecognition, Safari also uses webkitSpeechRecognition
-// Standard SpeechRecognition is not widely supported yet
-const getSpeechRecognition = () => {
+/**
+ * Resolve SpeechRecognition constructor. Use window.SpeechRecognition || window.webkitSpeechRecognition.
+ * Not initialized on mount—only used inside startVoiceInput() on explicit user click.
+ */
+const getSpeechRecognition = (): typeof window.SpeechRecognition | null => {
   if (typeof window === 'undefined') return null;
-  
-  // Try webkitSpeechRecognition first (Chrome, Safari, Edge)
-  if (window.webkitSpeechRecognition) {
-    console.log('Found webkitSpeechRecognition (Chrome/Safari)');
-    return window.webkitSpeechRecognition;
-  }
-  
-  // Fallback to standard SpeechRecognition (if available)
-  if (window.SpeechRecognition) {
-    console.log('Found SpeechRecognition (standard)');
-    return window.SpeechRecognition;
-  }
-  
-  console.warn('Speech recognition not available in this browser');
-  return null;
+  const Ctor = window.SpeechRecognition || window.webkitSpeechRecognition;
+  return Ctor || null;
 };
 
 interface Message {
@@ -87,6 +76,7 @@ export default function VoiceAssistant() {
     "What is employer match?"
   ];
 
+  /** Current SpeechRecognition instance. Created only in startVoiceInput (user click), never on mount. */
   const recognitionRef = useRef<any>(null);
   const hasSpokenGreetingRef = useRef(false);
   
@@ -693,34 +683,10 @@ Focus ONLY on US retirement topics.`
     }
   };
 
-  // Initialize speech recognition and show initial greeting
+  // Initial greeting (TTS only). No microphone or speech recognition here.
+  // Mic access must be user-initiated: browsers require a gesture (e.g. button click) for getUserMedia.
+  // Auto-start of recognition is blocked: without a user gesture, permission is denied or silently fails.
   useEffect(() => {
-    // Check if speech recognition is available
-    const SpeechRecognitionClass = getSpeechRecognition();
-    
-    if (SpeechRecognitionClass) {
-      try {
-        console.log('Initializing speech recognition for Chrome/Safari...');
-        console.log('Browser:', navigator.userAgent);
-        console.log('SpeechRecognitionClass:', SpeechRecognitionClass);
-        
-        recognitionRef.current = new SpeechRecognitionClass();
-        recognitionRef.current.continuous = false;
-        recognitionRef.current.interimResults = true;
-        recognitionRef.current.lang = "en-US";
-        recognitionRef.current.maxAlternatives = 1;
-        
-        // Setup handlers using shared function
-        setupRecognitionHandlers(recognitionRef.current);
-        
-        console.log('Recognition object created and handlers set up');
-      } catch (error) {
-        console.error("Failed to initialize speech recognition:", error);
-      }
-    } else {
-      console.warn("Speech recognition not supported in this browser");
-    }
-
     // Speak initial greeting only once - wait for voices to load
     if (!hasSpokenGreetingRef.current && 'speechSynthesis' in window) {
       const initialGreeting = "Hi, I'm your retirement assistant. How can I help you?";
@@ -802,169 +768,133 @@ Focus ONLY on US retirement topics.`
       console.warn('⚠️ Speech synthesis not available or greeting already spoken');
     }
     
-    // Voice mode is always enabled - no need to toggle
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Initialize recognition handlers once
-  const setupRecognitionHandlers = (recognition: any) => {
-    console.log('🔧 Setting up recognition handlers...');
-    
-    recognition.onstart = () => {
-      console.log('✅ Voice recognition started - listening...');
-      setListening(true);
-    };
-    
-    recognition.onresult = (event: any) => {
-      console.log('🎯 Voice recognition result event:', event);
-      
-      let finalTranscript = '';
-      let interimTranscript = '';
-      
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const transcript = event.results[i][0].transcript;
-        if (event.results[i].isFinal) {
-          finalTranscript += transcript + ' ';
-        } else {
-          interimTranscript += transcript;
-        }
-      }
-      
-      if (interimTranscript) {
-        setUserText(interimTranscript);
-      }
-      
-      if (finalTranscript) {
-        const transcript = finalTranscript.trim();
-        console.log('Final voice input received:', transcript);
-        
-        if (!transcript) {
-          console.warn('Empty transcript received');
-          setListening(false);
-          return;
-        }
-        
-        setUserText(transcript);
-        setListening(false);
-        
-        setTimeout(() => {
-          console.log('Submitting voice input:', transcript);
-          handleSubmit(transcript);
-        }, 300);
-      }
-    };
-    
-    recognition.onerror = (event: any) => {
-      console.error("Speech recognition error:", event.error, event);
-      setListening(false);
-      
-      if (event.error === 'not-allowed') {
-        alert('Microphone permission denied. Please enable microphone access in your browser settings.');
-      } else if (event.error === 'no-speech') {
-        console.log('No speech detected within timeout - this is normal if you didn\'t speak');
-        // Don't show alert for no-speech
-      } else if (event.error === 'aborted') {
-        console.log('Recognition aborted');
-      } else if (event.error === 'network') {
-        alert('Network error occurred. Please check your internet connection.');
-      } else if (event.error === 'audio-capture') {
-        alert('No microphone found. Please connect a microphone.');
-      } else {
-        console.error('Speech recognition error:', event.error);
-      }
-    };
-    
-    recognition.onend = () => {
-      console.log('Voice recognition ended');
-      setListening(false);
-    };
-  };
-
-  const startListening = () => {
-    console.log('🎤 startListening called');
-    console.log('Current listening state:', listening);
-    console.log('Recognition ref exists:', !!recognitionRef.current);
-    
-    const SpeechRecognitionClass = getSpeechRecognition();
-    
-    if (!SpeechRecognitionClass) {
-      console.error('❌ Speech recognition not available');
-      alert('Voice input is not supported in your browser. Please use Chrome, Edge, or Safari.');
-      return;
-    }
-
-    // If already listening, stop first
-    if (listening && recognitionRef.current) {
-      console.log('⏹️ Already listening, stopping...');
-      try {
-        recognitionRef.current.stop();
-      } catch (e) {
-        console.log('Error stopping (may be normal):', e);
-      }
-      setListening(false);
-      return;
-    }
-
-    // Initialize recognition if needed
-    if (!recognitionRef.current) {
-      console.log('🔧 Initializing recognition...');
-      try {
-        recognitionRef.current = new SpeechRecognitionClass();
-        recognitionRef.current.continuous = false;
-        recognitionRef.current.interimResults = true;
-        recognitionRef.current.lang = "en-US";
-        recognitionRef.current.maxAlternatives = 1;
-        
-        setupRecognitionHandlers(recognitionRef.current);
-        console.log('✅ Speech recognition initialized');
-      } catch (error) {
-        console.error('❌ Failed to initialize recognition:', error);
-        alert('Voice input is not initialized. Please refresh the page.');
-        return;
-      }
-    }
-
-    // Start recognition - Chrome requires this to be called synchronously in click handler
-    try {
-      console.log('🚀 Starting speech recognition...');
-      console.log('Recognition object:', recognitionRef.current);
-      recognitionRef.current.start();
-      console.log('✅ recognition.start() called successfully');
-      // Don't set listening here - let onstart handler do it
-    } catch (error: any) {
-      console.error("❌ Error starting speech recognition:", error);
-      console.error("Error details:", {
-        name: error?.name,
-        message: error?.message,
-        stack: error?.stack
-      });
-      setListening(false);
-      
-      if (error?.message && error.message.includes('already started')) {
-        console.log('⚠️ Recognition already started');
-        setListening(true);
-      } else if (error?.message && error.message.includes('not-allowed')) {
-        alert('Microphone permission denied. Please:\n1. Click the lock icon in Chrome\'s address bar\n2. Allow microphone access\n3. Refresh the page');
-      } else {
-        console.error('❌ Failed to start recognition:', error);
-        const errorMsg = error?.message || error?.toString() || 'Unknown error';
-        alert(`Unable to start voice input.\n\nError: ${errorMsg}\n\nPlease check:\n1. Microphone permissions are enabled\n2. You're using Chrome browser\n3. Try refreshing the page`);
-      }
-    }
-  };
-
+  /** Stop current speech recognition. Only runs when we have an active instance and are listening. */
   const stopListening = () => {
     if (recognitionRef.current && listening) {
-      recognitionRef.current.stop();
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        /* already stopped */
+      }
+      recognitionRef.current = null;
       setListening(false);
     }
   };
 
+  /**
+   * Start voice input. Must be called only from explicit user interaction (e.g. mic button click).
+   * Mic access must be user-initiated: browsers require a gesture for getUserMedia; otherwise
+   * permission is denied or fails silently. Auto-start on load is blocked by this policy.
+   */
+  const startVoiceInput = async () => {
+    if (listening) {
+      stopListening();
+      return;
+    }
+
+    const SpeechRecognitionClass = getSpeechRecognition();
+    if (!SpeechRecognitionClass) {
+      alert('Voice input is not supported in this browser. Please use Chrome, Edge, or Safari.');
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      alert('Microphone access is not available. Use a secure context (HTTPS) and a supported browser.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((t) => t.stop());
+    } catch (err: any) {
+      const denied = err?.name === 'NotAllowedError' || /permission|denied/i.test(err?.message || '');
+      if (denied) {
+        alert(
+          'Microphone access was denied. Voice input needs microphone permission. ' +
+            'Please allow microphone access in your browser settings (or the site prompt) and try again.'
+        );
+      } else {
+        alert('Could not access microphone. Check your device and browser settings, then try again.');
+      }
+      return;
+    }
+
+    try {
+      const recognition = new SpeechRecognitionClass();
+      recognition.continuous = false;
+      recognition.interimResults = true;
+      recognition.lang = 'en-US';
+      recognition.maxAlternatives = 1;
+
+      recognition.onstart = () => setListening(true);
+
+      recognition.onresult = (event: any) => {
+        let finalTranscript = '';
+        let interimTranscript = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const t = event.results[i][0].transcript;
+          if (event.results[i].isFinal) finalTranscript += t + ' ';
+          else interimTranscript += t;
+        }
+        if (interimTranscript) setUserText(interimTranscript);
+        if (finalTranscript) {
+          const transcript = finalTranscript.trim();
+          if (transcript) {
+            setUserText(transcript);
+            setListening(false);
+            recognitionRef.current = null;
+            setTimeout(() => handleSubmit(transcript), 300);
+          }
+        }
+      };
+
+      recognition.onerror = (event: any) => {
+        setListening(false);
+        recognitionRef.current = null;
+        if (event.error === 'not-allowed') {
+          alert(
+            'Microphone access was denied. Voice input needs microphone permission. ' +
+              'Please allow microphone access in your browser settings and try again.'
+          );
+        } else if (event.error === 'no-speech') {
+          /* user said nothing; no alert */
+        } else if (event.error === 'network') {
+          alert('A network error occurred. Check your connection and try again.');
+        } else if (event.error === 'audio-capture') {
+          alert('No microphone found. Connect a microphone and try again.');
+        }
+      };
+
+      recognition.onend = () => {
+        setListening(false);
+        recognitionRef.current = null;
+      };
+
+      recognitionRef.current = recognition;
+      recognition.start();
+    } catch (err: any) {
+      setListening(false);
+      recognitionRef.current = null;
+      const msg = err?.message || String(err);
+      if (/not-allowed|permission|denied/i.test(msg)) {
+        alert(
+          'Microphone access was denied. Voice input needs microphone permission. ' +
+            'Please allow microphone access in your browser settings and try again.'
+        );
+      } else {
+        alert('Voice input could not be started. Please try again.');
+      }
+    }
+  };
+
+  /** Mic button click: start or stop voice input. Recognition runs only after explicit user click. */
   const handleVoiceClick = () => {
     if (listening) {
       stopListening();
     } else {
-      startListening();
+      startVoiceInput();
     }
   };
 
@@ -1271,10 +1201,10 @@ Focus ONLY on US retirement topics.`
             ? '0 8px 32px 0 rgba(0, 0, 0, 0.37)' 
             : '0 8px 32px 0 rgba(31, 38, 135, 0.37)'
         }}>
-          {/* Voice Input Button */}
+          {/* Voice Input Button. Mic runs only on click; no auto-start (browsers block that). */}
           <button
             onClick={handleVoiceClick}
-            disabled={false}
+            disabled={typeof window === 'undefined' || !getSpeechRecognition()}
             className={`
               w-8 h-8 sm:w-9 sm:h-9 md:w-10 md:h-10 rounded-full flex items-center justify-center
               transition-all duration-200 flex-shrink-0 touch-manipulation
@@ -1283,10 +1213,10 @@ Focus ONLY on US retirement topics.`
                   ? "bg-red-500 hover:bg-red-600 active:bg-red-700 text-white animate-pulse ring-2 ring-red-300 ring-offset-2"
                   : "bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white"
               }
-              ${(typeof window === 'undefined' || !getSpeechRecognition()) ? "opacity-50 cursor-not-allowed" : ""}
+              disabled:opacity-50 disabled:cursor-not-allowed
             `}
             aria-label={listening ? "Stop listening" : "Start voice input"}
-            title={listening ? "Click to stop listening - Speak now!" : "Click to start voice input - Then speak immediately!"}
+            title={listening ? "Click to stop listening" : "Click to start voice input (microphone permission required)"}
           >
             {listening ? (
               <svg
