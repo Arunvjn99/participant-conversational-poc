@@ -413,9 +413,16 @@ const App: React.FC = () => {
 
   const activeNav = mapStepToNav(user.step) || (user.step === AppStep.DASHBOARD_PRE || user.step === AppStep.DASHBOARD_POST ? 'dashboard' : null);
   const shouldShowHeader = !isAuthFlow && user.isLoggedIn;
+  const isVoiceMode = user.step === AppStep.VOICE_MODE;
 
   return (
-    <div className="min-h-screen bg-neutral text-gray-800 font-sans selection:bg-primary/20">
+    <div
+      className={
+        shouldShowHeader
+          ? `h-screen flex flex-col overflow-hidden ${isVoiceMode ? 'bg-transparent' : 'bg-neutral'} text-gray-800 font-sans selection:bg-primary/20`
+          : `min-h-screen ${isVoiceMode ? 'bg-transparent' : 'bg-neutral'} text-gray-800 font-sans selection:bg-primary/20`
+      }
+    >
       {/* DUAL-BRAND HEADER (Except Auth Pages) */}
       {shouldShowHeader && (
         <Header
@@ -435,12 +442,18 @@ const App: React.FC = () => {
         />
       )}
 
-      {/* MAIN CONTENT */}
-      <main className={`animate-in fade-in duration-500 ${shouldShowHeader ? 'pt-[72px]' : ''}`}>
-        {renderStep()}
-      </main>
-
-
+      {/* MAIN CONTENT - scroll container when header is shown so page scroll works and sticky input sticks */}
+      {shouldShowHeader ? (
+        <div className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden ${isVoiceMode ? 'bg-transparent' : ''}`}>
+          <main className={`animate-in fade-in duration-500 pt-[72px]`}>
+            {renderStep()}
+          </main>
+        </div>
+      ) : (
+        <main className="animate-in fade-in duration-500">
+          {renderStep()}
+        </main>
+      )}
     </div>
   );
 };

@@ -6,10 +6,26 @@ import {
   EnrollmentState,
 } from "../agents/planEnrollmentAgent";
 import {
+  EnrollmentDecisionBlock,
+  EnrollmentReviewSummaryCard,
+  ENROLLMENT_FRAMING,
+} from "./EnrollmentDecisionUI";
+import { ManualInvestmentBlock, MANUAL_FRAMING } from "./ManualInvestmentUI";
+import {
   createInitialLoanState,
   getLoanResponse,
   LoanState,
 } from "../agents/loanApplicationAgent";
+import {
+  createInitialWithdrawalState,
+  getWithdrawalResponse,
+  WithdrawalState,
+} from "../agents/withdrawalInfoAgent";
+import {
+  createInitialVestingState,
+  getVestingResponse,
+  VestingState,
+} from "../agents/vestingInfoAgent";
 
 // Type declarations for Speech Recognition API
 declare global {
@@ -43,6 +59,7 @@ interface Message {
  * - NONE: No active scripted flow, can use Gemini for general questions
  * - LOAN: Active loan application flow (deterministic, no Gemini)
  * - ENROLLMENT: Active enrollment flow (deterministic, no Gemini)
+ * - WITHDRAWAL: Active withdrawal-info flow (deterministic, informational only, no Gemini)
  * 
  * Why scripted flows must remain deterministic:
  * - Enrollment and loan flows have strict regulatory requirements
@@ -50,7 +67,7 @@ interface Message {
  * - Cannot allow AI to skip steps or modify workflow
  * - Ensures compliance and data accuracy
  */
-type ActiveMode = 'NONE' | 'LOAN' | 'ENROLLMENT';
+type ActiveMode = 'NONE' | 'LOAN' | 'ENROLLMENT' | 'WITHDRAWAL' | 'VESTING';
 
 export default function VoiceAssistant() {
   const [listening, setListening] = useState(false);
@@ -73,7 +90,7 @@ export default function VoiceAssistant() {
     "I want to enroll",
     "I want to apply for a loan",
     "How much can I withdraw?",
-    "What is employer match?"
+    "What is my vested balance?"
   ];
 
   /** Current SpeechRecognition instance. Created only in startVoiceInput (user click), never on mount. */
@@ -89,6 +106,12 @@ export default function VoiceAssistant() {
   const [isApplyingForLoan, setIsApplyingForLoan] = useState(false);
   const [pendingLoanConfirmation, setPendingLoanConfirmation] = useState(false);
   
+  // Withdrawal info agent state (informational only; no amounts or advice)
+  const [withdrawalState, setWithdrawalState] = useState<WithdrawalState | null>(null);
+
+  // Vesting info agent state (guided educational script)
+  const [vestingState, setVestingState] = useState<VestingState | null>(null);
+  
   /**
    * Active Mode State
    * 
@@ -103,7 +126,28 @@ export default function VoiceAssistant() {
   const getActiveMode = (): ActiveMode => {
     if (isApplyingForLoan) return 'LOAN';
     if (isEnrolling) return 'ENROLLMENT';
+    if (withdrawalState) return 'WITHDRAWAL';
+    if (vestingState) return 'VESTING';
     return 'NONE';
+  };
+
+  /** Start the guided vesting script from the quick-action chip. */
+  const startVestedBalanceFlow = () => {
+    // Optional plan data hook (placeholder: wire real plan data when available)
+    const planData = undefined;
+    const initial = createInitialVestingState(planData);
+    const response = getVestingResponse(initial, "start");
+    setVestingState(response.nextState);
+
+    const assistantMessage: Message = {
+      id: (Date.now() + 1).toString(),
+      role: "assistant",
+      content: response.message,
+      timestamp: new Date(),
+    };
+    setMessages((prev) => [...prev, assistantMessage]);
+    setTimeout(() => speak(response.message), 400);
+    setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }), 100);
   };
 
   const speak = (text: string) => {
@@ -141,7 +185,7 @@ export default function VoiceAssistant() {
 
   const speakWithDelay = (text: string) => {
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.rate = 0.95; // Slightly slower for more natural female voice
+    utterance.rate = 1.0; // Normal speed
     utterance.pitch = 1.1; // Slightly higher pitch for female voice
     utterance.volume = 1;
     utterance.lang = "en-US";
@@ -255,6 +299,18 @@ export default function VoiceAssistant() {
   const checkEnrollmentIntent = (input: string): boolean => {
     const text = input.toLowerCase();
     return /enroll|start enrollment|begin enrollment|sign up|join the plan|new enrollment/i.test(text);
+  };
+
+  // Check if user wants withdrawal info ("How much can I withdraw?"). Informational only; no amounts or advice.
+  const checkWithdrawalIntent = (input: string): boolean => {
+    const text = input.toLowerCase().trim();
+    return (
+      /how much can i withdraw/i.test(text) ||
+      /withdraw from (my )?401k?/i.test(text) ||
+      /withdrawal (info|rules|options)/i.test(text) ||
+      /(can i |may i )?withdraw/i.test(text) ||
+      /(what are|tell me about) (the )?withdrawal/i.test(text)
+    );
   };
 
   // Check if user wants to start loan application (direct or indirect).
@@ -450,11 +506,35 @@ Focus ONLY on US retirement topics.`
         setEnrollmentState(null);
       }
       
-      // Ensure Gemini responses never modify state - only agent responses do
+      // Use short framing text for decision steps (plan/contribution/investment + manual flow + review)
+      const decisionSteps = ['PLAN_SELECTION', 'CONTRIBUTION', 'INVESTMENT', 'MANUAL_RISK', 'MANUAL_FUNDS', 'MANUAL_ALLOCATION', 'REVIEW'];
+      const framing = decisionSteps.includes(response.nextState.step)
+        ? (ENROLLMENT_FRAMING[response.nextState.step] ?? MANUAL_FRAMING[response.nextState.step])
+        : null;
+      if (framing) return framing;
       return response.message;
     }
     
-    // ROUTING PRIORITY c): Handle pending loan confirmation (indirect intent requires explicit confirmation)
+    // ROUTING PRIORITY c): Active withdrawal-info flow → withdrawal agent ONLY (informational, no amounts/advice)
+    if (activeMode === 'WITHDRAWAL' && withdrawalState) {
+      console.log('📋 Routing to withdrawal info agent (scripted flow active)');
+      const response = getWithdrawalResponse(withdrawalState, input);
+      setWithdrawalState(response.nextState);
+      if (response.isComplete) {
+        setWithdrawalState(null);
+      }
+      return response.message;
+    }
+
+    // ROUTING PRIORITY c2): Active vesting flow → vesting agent ONLY (guided, deterministic)
+    if (activeMode === 'VESTING' && vestingState) {
+      const response = getVestingResponse(vestingState, input);
+      setVestingState(response.nextState);
+      if (response.isComplete) setVestingState(null);
+      return response.message;
+    }
+    
+    // ROUTING PRIORITY d): Handle pending loan confirmation (indirect intent requires explicit confirmation)
     // This happens when user said something like "borrow from my retirement" and we asked for confirmation
     // We're waiting for "yes" or "no" before starting the loan flow
     if (pendingLoanConfirmation) {
@@ -478,7 +558,7 @@ Focus ONLY on US retirement topics.`
       return "Would you like to start a loan application? Say 'yes' to continue or 'no' to cancel.";
     }
     
-    // ROUTING PRIORITY d): Check if user wants to start a scripted flow
+    // ROUTING PRIORITY e): Check if user wants to start a scripted flow
     // Only check when activeMode === 'NONE' and not pending confirmation
     if (activeMode === 'NONE') {
       // Check loan intent (direct vs indirect)
@@ -511,7 +591,25 @@ Focus ONLY on US retirement topics.`
         return response.message;
       }
       
-      // ROUTING PRIORITY e): No scripted flow active → use Gemini as fallback
+      // Check if user wants withdrawal info (informational only; no amounts or advice)
+      if (checkWithdrawalIntent(input)) {
+        console.log('🎯 Starting withdrawal info flow (scripted)');
+        const initialState = createInitialWithdrawalState();
+        const response = getWithdrawalResponse(initialState, input);
+        setWithdrawalState(response.nextState);
+        if (response.isComplete) setWithdrawalState(null);
+        return response.message;
+      }
+
+      // Quick intent: vesting / vested balance (guided script)
+      if (input.toLowerCase().includes('vested balance') || input.toLowerCase().includes('vesting schedule')) {
+        const initial = createInitialVestingState(undefined);
+        const response = getVestingResponse(initial, input);
+        setVestingState(response.nextState);
+        return response.message;
+      }
+      
+      // ROUTING PRIORITY f): No scripted flow active → use Gemini as fallback
       // Gemini is read-only - never modifies state, only provides information
       // Why Gemini is sandboxed as read-only fallback:
       // - Gemini responses are non-deterministic (same input ≠ same output)
@@ -608,6 +706,33 @@ Focus ONLY on US retirement topics.`
 
     // Default response for unrecognized queries
     return "I can help with US retirement topics: loans, withdrawals, contributions, rollovers, and more. Suggestion: Try asking about loans, contributions, or withdrawals.";
+  };
+
+  /**
+   * Handle enrollment decision made via UI (plan card, contribution slider, investment button).
+   * Updates state, appends user + assistant messages, speaks confirmation. No typing required.
+   * Uses short confirmations when the next step is a visual decision (plan/contribution/investment).
+   */
+  const handleEnrollmentChoice = (agentInput: string, userLabel?: string) => {
+    if (!enrollmentState) return;
+    const response = getEnrollmentResponse(enrollmentState, agentInput);
+    setEnrollmentState(response.nextState);
+    if (response.isComplete) {
+      setIsEnrolling(false);
+      setEnrollmentState(null);
+    }
+    const label = userLabel ?? agentInput;
+    const nextIsDecision = ['PLAN_SELECTION', 'CONTRIBUTION', 'INVESTMENT', 'MANUAL_RISK', 'MANUAL_FUNDS', 'MANUAL_ALLOCATION'].includes(response.nextState.step);
+    const displayMessage = nextIsDecision ? `Got it, ${label}.` : response.message;
+    const uid = Date.now().toString();
+    const aid = (Date.now() + 1).toString();
+    setMessages((prev) => [
+      ...prev,
+      { id: uid, role: 'user' as const, content: label, timestamp: new Date() },
+      { id: aid, role: 'assistant' as const, content: displayMessage, timestamp: new Date() },
+    ]);
+    setTimeout(() => speak(displayMessage), 400);
+    setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 100);
   };
 
   const handleSubmit = async (text?: string) => {
@@ -937,10 +1062,7 @@ Focus ONLY on US retirement topics.`
   }, [isDarkMode]);
 
   return (
-    <div className={`min-h-screen h-screen overflow-hidden flex flex-col items-center justify-center p-2 sm:p-4 md:p-6 lg:p-8 transition-colors duration-300 relative`}>
-      {/* Glass Background with Gradient */}
-      <div className={`absolute inset-0 ${isDarkMode ? 'bg-gradient-to-br from-gray-900 via-gray-800 to-gray-900' : 'bg-gradient-to-br from-purple-50 via-blue-50 to-indigo-50'}`}></div>
-      
+    <div className={`min-h-screen flex flex-col w-full items-center p-2 sm:p-4 md:p-6 lg:p-8 transition-colors duration-300 relative justify-start`}>
       {/* Animated Gradient Orbs for Depth - Responsive */}
       {!isDarkMode && (
         <>
@@ -957,8 +1079,8 @@ Focus ONLY on US retirement topics.`
         </>
       )}
       
-      {/* Glass Overlay */}
-      <div className={`absolute inset-0 backdrop-blur-2xl ${isDarkMode ? 'bg-gray-900/30' : 'bg-white/20'} border border-${isDarkMode ? 'gray-700/30' : 'white/30'}`} style={{ 
+      {/* Glass Overlay (no base background; page-level wrapper provides gradient) */}
+      <div className="absolute inset-0 backdrop-blur-2xl" style={{ 
         backdropFilter: 'blur(40px) saturate(180%)',
         WebkitBackdropFilter: 'blur(40px) saturate(180%)',
       }}></div>
@@ -977,6 +1099,24 @@ Focus ONLY on US retirement topics.`
             WebkitBackdropFilter: 'blur(10px) saturate(180%)',
           }}>
             📋 Enrollment: {enrollmentState.step.replace('_', ' ')}
+          </div>
+        </div>
+      )}
+
+      {/* Withdrawal Info Mode Indicator */}
+      {withdrawalState && (
+        <div className="fixed top-2 left-2 sm:top-4 sm:left-4 md:top-6 md:left-6 z-50">
+          <div className={`
+            px-3 py-2 rounded-full backdrop-blur-md text-sm font-medium
+            ${isDarkMode 
+              ? 'bg-amber-600/80 text-white border border-amber-500/30' 
+              : 'bg-amber-600/80 text-white border border-amber-500/30'
+            }
+          `} style={{
+            backdropFilter: 'blur(10px) saturate(180%)',
+            WebkitBackdropFilter: 'blur(10px) saturate(180%)',
+          }}>
+            📋 Withdrawal info: {withdrawalState.step.replace('_', ' ')}
           </div>
         </div>
       )}
@@ -1044,6 +1184,7 @@ Focus ONLY on US retirement topics.`
             setIsApplyingForLoan(false);
             setLoanState(null);
             setPendingLoanConfirmation(false);
+            setWithdrawalState(null);
             window.speechSynthesis.cancel();
           }}
           className={`
@@ -1078,7 +1219,7 @@ Focus ONLY on US retirement topics.`
 
       {/* Initial Screen - Show greeting with orb when only one message */}
       {messages.length === 1 ? (
-        <div className="flex flex-col items-center justify-center flex-1 w-full relative z-10 px-2 sm:px-4 pb-20 sm:pb-24 md:pb-28">
+        <div className="flex flex-col items-center justify-center min-h-[70vh] w-full relative z-10 px-2 sm:px-4 pb-44 sm:pb-48">
           {/* AI Visual Representation */}
           <div className="mb-4 sm:mb-6 md:mb-8 lg:mb-12 mt-8 sm:mt-12 md:mt-16 lg:mt-20">
             <div
@@ -1114,10 +1255,10 @@ Focus ONLY on US retirement topics.`
 
         </div>
       ) : (
-        /* Chat Conversation */
-        <div className="flex-1 w-full max-w-4xl px-2 sm:px-4 overflow-hidden pb-20 sm:pb-24 md:pb-28 pt-8 sm:pt-12 md:pt-16 lg:pt-20 flex flex-col relative z-10">
-          <div className="space-y-2 sm:space-y-3 md:space-y-4 overflow-hidden flex-1 flex flex-col">
-            <div className="flex-1 overflow-y-auto overflow-x-hidden px-1">
+        /* Chat Conversation - grows naturally; page scrolls */
+        <div className="w-full max-w-4xl mx-auto px-2 sm:px-4 pb-44 sm:pb-48 pt-8 sm:pt-12 md:pt-16 lg:pt-20 flex flex-col relative z-10">
+          <div className="space-y-2 sm:space-y-3 md:space-y-4 flex flex-col">
+            <div className="px-1">
               {messages.map((message) => (
                 <div
                   key={message.id}
@@ -1144,50 +1285,136 @@ Focus ONLY on US retirement topics.`
                   </div>
                 </div>
               ))}
+              {/* Enrollment decision UI: cards/slider/buttons instead of typing */}
+              {isEnrolling && enrollmentState && ['PLAN_SELECTION', 'CONTRIBUTION', 'INVESTMENT'].includes(enrollmentState.step) && (
+                <EnrollmentDecisionBlock
+                  step={enrollmentState.step}
+                  isDarkMode={isDarkMode}
+                  hideFraming
+                  onPlanSelect={(v) => handleEnrollmentChoice(v, v === 'traditional' ? 'Traditional 401(k)' : 'Roth 401(k)')}
+                  onContributionSelect={(v) => handleEnrollmentChoice(v.includes('%') ? v : v, (v.includes('%') ? v : `${v}%`))}
+                  onInvestmentSelect={(v) => handleEnrollmentChoice(v, v.charAt(0).toUpperCase() + v.slice(1))}
+                />
+              )}
+              {/* Manual investment UI: Risk → Fund selection → Allocation (must total 100%) */}
+              {isEnrolling && enrollmentState && ['MANUAL_RISK', 'MANUAL_FUNDS', 'MANUAL_ALLOCATION'].includes(enrollmentState.step) && (
+                <ManualInvestmentBlock
+                  step={enrollmentState.step}
+                  isDarkMode={isDarkMode}
+                  manualRiskLevel={enrollmentState.manualRiskLevel}
+                  manualSelectedFundIds={enrollmentState.manualSelectedFundIds}
+                  manualAllocations={enrollmentState.manualAllocations}
+                  hideFraming
+                  onRiskSelect={(v) => handleEnrollmentChoice(v, v.charAt(0).toUpperCase() + v.slice(1))}
+                  onFundsContinue={(ids) => handleEnrollmentChoice('funds:' + ids.join(','), `Selected ${ids.length} funds`)}
+                  onAllocationContinue={(alloc) => {
+                    const s = 'alloc:' + Object.entries(alloc).map(([k, v]) => `${k}:${Math.round(v)}`).join(',');
+                    handleEnrollmentChoice(s, 'Allocation set to 100%');
+                  }}
+                />
+              )}
+              {/* Unified Review Summary card for Default, Manual, and Advisor (replaces text-only summary) */}
+              {isEnrolling && enrollmentState && enrollmentState.step === 'REVIEW' && (
+                <EnrollmentReviewSummaryCard
+                  enrollmentState={enrollmentState}
+                  isDarkMode={isDarkMode}
+                  onConfirm={() => handleEnrollmentChoice('yes', 'Confirm')}
+                  onEdit={() => {
+                    const input = enrollmentState.investmentStrategy === 'MANUAL' ? 'edit allocation' : 'edit investment';
+                    handleEnrollmentChoice(input, 'Edit selection');
+                  }}
+                />
+              )}
+
+              {/* Vesting guided flow: next actions as chips/buttons */}
+              {vestingState && (
+                <div
+                  className={isDarkMode ? "mt-3 flex flex-wrap gap-2" : "mt-3 flex flex-wrap gap-2"}
+                  role="group"
+                  aria-label="Vesting next actions"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleSubmit("View vesting schedule")}
+                    className={isDarkMode
+                      ? "px-4 py-2 rounded-lg text-sm font-medium bg-gray-700 text-gray-200 hover:bg-gray-600 border border-gray-600 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      : "px-4 py-2 rounded-lg text-sm font-medium bg-gray-100 text-gray-800 hover:bg-gray-200 border border-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-500"}
+                  >
+                    View vesting schedule
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSubmit("How does vesting affect withdrawals?")}
+                    className={isDarkMode
+                      ? "px-4 py-2 rounded-lg text-sm font-medium bg-gray-700 text-gray-200 hover:bg-gray-600 border border-gray-600 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      : "px-4 py-2 rounded-lg text-sm font-medium bg-gray-100 text-gray-800 hover:bg-gray-200 border border-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-500"}
+                  >
+                    How does vesting affect withdrawals?
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVestingState(null);
+                      handleSubmit("I want to enroll");
+                    }}
+                    className={isDarkMode
+                      ? "px-4 py-2 rounded-lg text-sm font-medium bg-gray-800/60 text-gray-200 hover:bg-gray-700/60 border border-gray-600 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      : "px-4 py-2 rounded-lg text-sm font-medium bg-white/80 text-gray-800 hover:bg-white border border-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-500"}
+                  >
+                    Go back to enrollment
+                  </button>
+                </div>
+              )}
             </div>
             <div ref={messagesEndRef} />
           </div>
         </div>
       )}
 
-      {/* Suggested Questions - Fixed above chat bar */}
-      {!userText && (
-        <div className="w-full max-w-4xl fixed bottom-12 sm:bottom-14 md:bottom-16 lg:bottom-18 left-0 right-0 px-2 sm:px-3 md:px-4 relative z-10">
-          <div className="max-w-4xl w-full mx-auto">
-            <p className={`text-xs sm:text-sm mb-1 sm:mb-1.5 md:mb-2 text-center ${isDarkMode ? 'text-gray-300' : 'text-gray-700'}`}>
-              Try asking:
-            </p>
-            <div className="flex flex-wrap justify-center gap-1 xs:gap-1.5 sm:gap-2">
-              {suggestedQuestions.map((question, index) => (
-                <button
-                  key={index}
-                  onClick={() => {
-                    handleSubmit(question);
-                  }}
-                  className={`
-                    px-2.5 py-1 xs:px-3 xs:py-1.5 sm:px-3.5 sm:py-2 text-[10px] xs:text-xs sm:text-sm rounded-full backdrop-blur-md
-                    transition-all duration-200 touch-manipulation
-                    ${isDarkMode
-                      ? 'bg-gray-800/40 text-gray-200 border border-gray-700/30 hover:bg-gray-700/50 hover:border-gray-600/50 active:bg-gray-700/60'
-                      : 'bg-white/40 text-gray-700 border border-white/50 hover:bg-white/60 hover:border-white/70 shadow-lg active:bg-white/70'
-                    }
-                  `}
-                  style={{
-                    backdropFilter: 'blur(10px) saturate(180%)',
-                    WebkitBackdropFilter: 'blur(10px) saturate(180%)',
-                    minHeight: '28px',
-                  }}
-                >
-                  {question}
-                </button>
-              ))}
+      {/* Fixed footer: suggested questions + input bar - always at bottom of viewport while page scrolls */}
+      <div className={`fixed bottom-0 left-0 right-0 z-20 w-full pt-2 pb-2 sm:pb-3 md:pb-4 ${isDarkMode ? 'bg-gradient-to-t from-gray-900 via-gray-900/98 to-gray-900/95' : 'bg-gradient-to-t from-white via-white/98 to-white/95'}`}>
+        {/* Suggested Questions - above input bar */}
+        {!userText && (
+          <div className="w-full max-w-4xl mx-auto px-2 sm:px-3 md:px-4 pb-2">
+            <div className="max-w-4xl w-full mx-auto">
+              <p className={`text-xs sm:text-sm mb-1 sm:mb-1.5 md:mb-2 text-center ${isDarkMode ? 'text-gray-300' : 'text-gray-700'}`}>
+                Try asking:
+              </p>
+              <div className="flex flex-wrap justify-center gap-1 xs:gap-1.5 sm:gap-2">
+                {suggestedQuestions.map((question, index) => (
+                  <button
+                    key={index}
+                    onClick={() => {
+                      if (question.toLowerCase().includes("vested balance")) {
+                        startVestedBalanceFlow();
+                      } else {
+                        handleSubmit(question);
+                      }
+                    }}
+                    className={`
+                      px-2.5 py-1 xs:px-3 xs:py-1.5 sm:px-3.5 sm:py-2 text-[10px] xs:text-xs sm:text-sm rounded-full backdrop-blur-md
+                      transition-all duration-200 touch-manipulation
+                      ${isDarkMode
+                        ? 'bg-gray-800/40 text-gray-200 border border-gray-700/30 hover:bg-gray-700/50 hover:border-gray-600/50 active:bg-gray-700/60'
+                        : 'bg-white/40 text-gray-700 border border-white/50 hover:bg-white/60 hover:border-white/70 shadow-lg active:bg-white/70'
+                      }
+                    `}
+                    style={{
+                      backdropFilter: 'blur(10px) saturate(180%)',
+                      WebkitBackdropFilter: 'blur(10px) saturate(180%)',
+                      minHeight: '28px',
+                    }}
+                  >
+                    {question}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Input Area - Compact Chat Bar with Glass Effect */}
-      <div className="w-full max-w-4xl fixed bottom-2 sm:bottom-3 md:bottom-4 lg:bottom-6 left-0 right-0 px-2 sm:px-3 md:px-4 relative z-10">
+        {/* Input Area - Compact Chat Bar with Glass Effect */}
+        <div className="w-full max-w-4xl mx-auto px-2 sm:px-3 md:px-4 pb-2 sm:pb-3 md:pb-4">
         <div className={`
           flex items-center gap-1 sm:gap-1.5 md:gap-2 rounded-full shadow-2xl p-1.5 sm:p-2
           ${isDarkMode 
@@ -1319,6 +1546,7 @@ Focus ONLY on US retirement topics.`
           >
             Send
           </button>
+        </div>
         </div>
       </div>
     </div>

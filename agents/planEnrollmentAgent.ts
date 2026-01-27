@@ -22,8 +22,14 @@ export type EnrollmentStep =
   | 'PLAN_SELECTION'
   | 'CONTRIBUTION'
   | 'INVESTMENT'
+  | 'MANUAL_RISK'
+  | 'MANUAL_FUNDS'
+  | 'MANUAL_ALLOCATION'
   | 'REVIEW'
   | 'CONFIRMED';
+
+/** Risk comfort for manual investment flow */
+export type ManualRiskLevel = 'conservative' | 'moderate' | 'growth' | 'aggressive';
 
 /**
  * Investment Strategy Options
@@ -56,6 +62,13 @@ export interface EnrollmentState {
   /** Investment strategy selection */
   investmentStrategy?: InvestmentStrategy;
   
+  /** Manual flow: risk comfort (MANUAL_RISK) */
+  manualRiskLevel?: ManualRiskLevel;
+  /** Manual flow: selected fund ids (MANUAL_FUNDS → MANUAL_ALLOCATION) */
+  manualSelectedFundIds?: string[];
+  /** Manual flow: allocation % by fund id (MANUAL_ALLOCATION), must sum to 100 */
+  manualAllocations?: Record<string, number>;
+  
   /** Collected data for review */
   collectedData: {
     isFirstTime?: boolean;
@@ -63,6 +76,9 @@ export interface EnrollmentState {
     contributionPercentage?: number;
     contributionAmount?: number;
     investmentStrategy?: string;
+    manualRiskLevel?: string;
+    manualFundNames?: string[];
+    manualAllocations?: Record<string, number>;
   };
 }
 
@@ -133,6 +149,15 @@ export function getEnrollmentResponse(
     
     case 'INVESTMENT':
       return handleInvestmentStep(state, input);
+    
+    case 'MANUAL_RISK':
+      return handleManualRiskStep(state, input);
+    
+    case 'MANUAL_FUNDS':
+      return handleManualFundsStep(state, input);
+    
+    case 'MANUAL_ALLOCATION':
+      return handleManualAllocationStep(state, input);
     
     case 'REVIEW':
       return handleReviewStep(state, input);
@@ -398,19 +423,19 @@ function handleInvestmentStep(state: EnrollmentState, input: string): Enrollment
     };
   }
   
-  // Check for MANUAL
+  // Check for MANUAL → start manual investment sub-flow (Risk → Funds → Allocation)
   if (matchesPattern(input, ['manual', 'myself', 'choose', 'select', 'pick', 'custom', 'own'])) {
     return {
       nextState: {
         ...state,
-        step: 'REVIEW',
+        step: 'MANUAL_RISK',
         investmentStrategy: 'MANUAL',
         collectedData: {
           ...state.collectedData,
           investmentStrategy: 'MANUAL',
         },
       },
-      message: "Perfect! You'll select your own investment funds. Let me review your selections with you.",
+      message: "You’ll pick your own funds. First, how much risk are you comfortable with?",
       isComplete: false,
     };
   }
@@ -441,6 +466,114 @@ function handleInvestmentStep(state: EnrollmentState, input: string): Enrollment
 }
 
 /**
+ * Handle MANUAL_RISK Step
+ * Accepts conservative | moderate | growth | aggressive (UI cards/scale)
+ */
+function handleManualRiskStep(state: EnrollmentState, input: string): EnrollmentResponse {
+  const level = (['conservative', 'moderate', 'growth', 'aggressive'] as const).find(
+    (l) => input.includes(l)
+  );
+  if (level) {
+    return {
+      nextState: {
+        ...state,
+        step: 'MANUAL_FUNDS',
+        manualRiskLevel: level,
+        collectedData: { ...state.collectedData, manualRiskLevel: level },
+      },
+      message: `Got it, ${level}. Next, pick one fund per category.`,
+      isComplete: false,
+    };
+  }
+  return {
+    nextState: state,
+    message: "Choose how much risk you’re comfortable with: Conservative, Moderate, Growth, or Aggressive.",
+    isComplete: false,
+  };
+}
+
+/**
+ * Handle MANUAL_FUNDS Step
+ * Input format: "funds:id1,id2,id3" (comma-separated fund ids from UI)
+ */
+function handleManualFundsStep(state: EnrollmentState, input: string): EnrollmentResponse {
+  const prefix = 'funds:';
+  if (input.startsWith(prefix)) {
+    const ids = input.slice(prefix.length).split(',').map((s) => s.trim()).filter(Boolean);
+    if (ids.length >= 1) {
+      const allocations: Record<string, number> = {};
+      ids.forEach((id, i) => {
+        allocations[id] = ids.length === 1 ? 100 : Math.floor(100 / ids.length) + (i < 100 % ids.length ? 1 : 0);
+      });
+      return {
+        nextState: {
+          ...state,
+          step: 'MANUAL_ALLOCATION',
+          manualSelectedFundIds: ids,
+          manualAllocations: allocations,
+        },
+        message: "Now set the percentage for each fund. Total must equal 100%.",
+        isComplete: false,
+      };
+    }
+  }
+  return {
+    nextState: state,
+    message: "Select at least one fund in each category, then continue.",
+    isComplete: false,
+  };
+}
+
+/**
+ * Handle MANUAL_ALLOCATION Step
+ * Input format: "alloc:id1:50,id2:30,id3:20" — only accepted when sum === 100
+ */
+function handleManualAllocationStep(state: EnrollmentState, input: string): EnrollmentResponse {
+  const prefix = 'alloc:';
+  if (input.startsWith(prefix) && state.manualSelectedFundIds?.length) {
+    const pairs = input.slice(prefix.length).split(',');
+    const alloc: Record<string, number> = {};
+    let sum = 0;
+    for (const p of pairs) {
+      const [id, v] = p.split(':');
+      if (!id || v === undefined) continue;
+      const num = parseFloat(v);
+      if (!Number.isFinite(num) || num < 0 || num > 100) continue;
+      alloc[id.trim()] = num;
+      sum += num;
+    }
+    const validIds = state.manualSelectedFundIds.every((id) => id in alloc);
+    if (validIds && Math.abs(sum - 100) < 0.01) {
+      return {
+        nextState: {
+          ...state,
+          step: 'REVIEW',
+          manualAllocations: alloc,
+          collectedData: {
+            ...state.collectedData,
+            manualAllocations: alloc,
+          },
+        },
+        message: "Allocation looks good. Here’s your summary.",
+        isComplete: false,
+      };
+    }
+    if (validIds) {
+      return {
+        nextState: state,
+        message: `Total is ${sum.toFixed(0)}%. Adjust so it equals 100%.`,
+        isComplete: false,
+      };
+    }
+  }
+  return {
+    nextState: state,
+    message: "Set a percentage for each fund. Total must equal 100%.",
+    isComplete: false,
+  };
+}
+
+/**
  * Handle REVIEW Step
  * Summarizes selections and asks for confirmation
  */
@@ -460,8 +593,26 @@ function handleReviewStep(state: EnrollmentState, input: string): EnrollmentResp
     };
   }
   
-  // Check for changes
-  if (matchesPattern(input, ['no', 'change', 'modify', 'edit', 'different', 'wrong', 'back'])) {
+  // Manual flow: "edit allocation" / "edit selection" → back to MANUAL_ALLOCATION
+  if (state.investmentStrategy === 'MANUAL' && matchesPattern(input, ['edit', 'change allocation', 'change funds', 'change selection', 'go back'])) {
+    return {
+      nextState: { ...state, step: 'MANUAL_ALLOCATION' },
+      message: "You can adjust your allocation below.",
+      isComplete: false,
+    };
+  }
+  
+  // Default / Advisor: "edit selection" / "edit investment" → back to INVESTMENT
+  if ((state.investmentStrategy === 'DEFAULT' || state.investmentStrategy === 'ADVISOR') && matchesPattern(input, ['edit', 'edit selection', 'edit investment', 'change selection', 'change investment'])) {
+    return {
+      nextState: { ...state, step: 'INVESTMENT' },
+      message: "You can change your investment choice below.",
+      isComplete: false,
+    };
+  }
+  
+  // Check for changes (full restart)
+  if (matchesPattern(input, ['no', 'change', 'modify', 'different', 'wrong', 'start over'])) {
     return {
       nextState: {
         ...state,
@@ -507,6 +658,16 @@ function buildReviewSummary(state: EnrollmentState): string {
       'ADVISOR': 'Advisor-guided investment',
     }[state.collectedData.investmentStrategy] || state.collectedData.investmentStrategy;
     parts.push(`Investment strategy: ${strategyText}`);
+  }
+  
+  if (state.collectedData.manualRiskLevel) {
+    parts.push(`Risk comfort: ${state.collectedData.manualRiskLevel}`);
+  }
+  if (state.collectedData.manualAllocations && Object.keys(state.collectedData.manualAllocations).length) {
+    const allocParts = Object.entries(state.collectedData.manualAllocations)
+      .map(([, pct]) => `${pct}%`)
+      .join(', ');
+    parts.push(`Allocation: ${allocParts} (100% total)`);
   }
   
   return parts.join(' ');
@@ -555,6 +716,9 @@ function getUnrelatedQuestionResponse(currentStep: EnrollmentStep): string {
     'PLAN_SELECTION': "Let's continue with your enrollment. Which plan would you like: Traditional 401(k) or Roth 401(k)?",
     'CONTRIBUTION': "Let's continue with your enrollment. What percentage of your salary would you like to contribute?",
     'INVESTMENT': "Let's continue with your enrollment. How would you like to invest: DEFAULT, MANUAL, or ADVISOR?",
+    'MANUAL_RISK': "Choose how much risk you're comfortable with: Conservative, Moderate, Growth, or Aggressive.",
+    'MANUAL_FUNDS': "Pick one fund per category, then continue.",
+    'MANUAL_ALLOCATION': "Set the percentage for each fund. Total must equal 100%.",
     'REVIEW': "Let's finish your enrollment. Does the summary look correct?",
     'CONFIRMED': "Your enrollment is complete. Is there anything else you'd like to know?",
   };
