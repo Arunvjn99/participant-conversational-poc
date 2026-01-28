@@ -17,19 +17,25 @@
  * Defines all possible steps in the enrollment workflow
  */
 export type EnrollmentStep =
-  | 'START'
+  | 'INTENT'
   | 'ELIGIBILITY'
-  | 'PLAN_SELECTION'
+  | 'CURRENT_AGE'
+  | 'RETIREMENT_AGE'
+  | 'LOCATION'
+  | 'PLAN_RECOMMENDATION'
   | 'CONTRIBUTION'
-  | 'INVESTMENT'
+  | 'MONEY_HANDLING'
   | 'MANUAL_RISK'
   | 'MANUAL_FUNDS'
   | 'MANUAL_ALLOCATION'
   | 'REVIEW'
+  | 'INELIGIBLE'
   | 'CONFIRMED';
 
 /** Risk comfort for manual investment flow */
 export type ManualRiskLevel = 'conservative' | 'moderate' | 'growth' | 'aggressive';
+
+export type PlanChoice = 'PAY_TAX_LATER' | 'PAY_TAX_NOW';
 
 /**
  * Investment Strategy Options
@@ -44,22 +50,24 @@ export interface EnrollmentState {
   /** Current step in the enrollment workflow */
   step: EnrollmentStep;
   
-  /** Whether this is a first-time enrollment or updating existing plan */
-  isFirstTime?: boolean;
-  
-  /** Eligibility status (mocked as eligible) */
+  /** Eligibility status (provided by backend; no user questions) */
   isEligible?: boolean;
   
-  /** Selected plan type (defaults to 401(k)) */
+  currentAge?: number;
+  retirementAge?: number;
+  yearsToRetirement?: number;
+  workCountry?: string;
+
+  recommendedPlanChoice?: PlanChoice;
+  selectedPlanChoice?: PlanChoice;
+
+  /** Selected plan type (internal mapping for UI/summary) */
   planType?: '401(k)' | 'Roth 401(k)';
   
   /** Contribution percentage (0-100) */
   contributionPercentage?: number;
   
-  /** Contribution amount in dollars (alternative to percentage) */
-  contributionAmount?: number;
-  
-  /** Investment strategy selection */
+  /** How your money is handled */
   investmentStrategy?: InvestmentStrategy;
   
   /** Manual flow: risk comfort (MANUAL_RISK) */
@@ -71,14 +79,18 @@ export interface EnrollmentState {
   
   /** Collected data for review */
   collectedData: {
-    isFirstTime?: boolean;
     planType?: string;
     contributionPercentage?: number;
-    contributionAmount?: number;
     investmentStrategy?: string;
     manualRiskLevel?: string;
     manualFundNames?: string[];
     manualAllocations?: Record<string, number>;
+    currentAge?: number;
+    retirementAge?: number;
+    yearsToRetirement?: number;
+    workCountry?: string;
+    recommendedPlanChoice?: PlanChoice;
+    selectedPlanChoice?: PlanChoice;
   };
 }
 
@@ -101,9 +113,10 @@ export interface EnrollmentResponse {
  * Create Initial Enrollment State
  * Returns the starting state for a new enrollment session
  */
-export function createInitialEnrollmentState(): EnrollmentState {
+export function createInitialEnrollmentState(options?: { isEligible?: boolean }): EnrollmentState {
   return {
-    step: 'START',
+    step: 'INTENT',
+    isEligible: options?.isEligible,
     collectedData: {},
   };
 }
@@ -124,31 +137,31 @@ export function getEnrollmentResponse(
 ): EnrollmentResponse {
   const input = userInput.trim().toLowerCase();
   
-  // Handle unrelated questions politely
-  if (isUnrelatedQuestion(input, state.step)) {
-    return {
-      nextState: state,
-      message: getUnrelatedQuestionResponse(state.step),
-      isComplete: false,
-    };
-  }
-  
   // Process based on current step
   switch (state.step) {
-    case 'START':
-      return handleStartStep(state, input);
+    case 'INTENT':
+      return handleIntentStep(state, input);
     
     case 'ELIGIBILITY':
-      return handleEligibilityStep(state, input);
+      return handleEligibilityStep(state);
     
-    case 'PLAN_SELECTION':
-      return handlePlanSelectionStep(state, input);
+    case 'CURRENT_AGE':
+      return handleCurrentAgeStep(state, input);
+    
+    case 'RETIREMENT_AGE':
+      return handleRetirementAgeStep(state, input);
+    
+    case 'LOCATION':
+      return handleLocationStep(state, input);
+    
+    case 'PLAN_RECOMMENDATION':
+      return handlePlanRecommendationStep(state, input);
     
     case 'CONTRIBUTION':
       return handleContributionStep(state, input);
     
-    case 'INVESTMENT':
-      return handleInvestmentStep(state, input);
+    case 'MONEY_HANDLING':
+      return handleMoneyHandlingStep(state, input);
     
     case 'MANUAL_RISK':
       return handleManualRiskStep(state, input);
@@ -162,147 +175,206 @@ export function getEnrollmentResponse(
     case 'REVIEW':
       return handleReviewStep(state, input);
     
+    case 'INELIGIBLE':
+      return {
+        nextState: state,
+        message: "You cannot enroll in this plan right now. If you think this is a mistake, contact your HR team.",
+        isComplete: true,
+      };
+    
     case 'CONFIRMED':
       return {
         nextState: state,
-        message: "Your enrollment is complete. Thank you for enrolling in your retirement plan!",
+        message: "All set. Your enrollment has been submitted.",
         isComplete: true,
       };
     
     default:
       return {
         nextState: state,
-        message: "I'm not sure what you mean. Let's start over. Are you enrolling for the first time, or updating your existing plan?",
+        message: "To start enrollment, say: “I need to enroll.”",
         isComplete: false,
       };
   }
 }
 
-/**
- * Handle START Step
- * Asks if this is first-time enrollment or updating existing plan
- */
-function handleStartStep(state: EnrollmentState, input: string): EnrollmentResponse {
-  // Check for first-time enrollment indicators
-  if (matchesPattern(input, ['first', 'new', 'enroll', 'start', 'begin', 'yes', 'yeah', 'sure', 'okay', 'ok'])) {
-    return {
-      nextState: {
-        ...state,
-        step: 'ELIGIBILITY',
-        isFirstTime: true,
-        collectedData: {
-          ...state.collectedData,
-          isFirstTime: true,
-        },
-      },
-      message: "Great! Let's check your eligibility. Are you currently employed and eligible for the 401(k) plan?",
-      isComplete: false,
-    };
-  }
-  
-  // Check for updating existing plan
-  if (matchesPattern(input, ['update', 'change', 'modify', 'edit', 'existing', 'current', 'already'])) {
-    return {
-      nextState: {
-        ...state,
-        step: 'ELIGIBILITY',
-        isFirstTime: false,
-        collectedData: {
-          ...state.collectedData,
-          isFirstTime: false,
-        },
-      },
-      message: "I'll help you update your plan. Let's verify your eligibility first. Are you currently enrolled in the 401(k) plan?",
-      isComplete: false,
-    };
-  }
-  
-  // Invalid input - repeat the question
-  return {
-    nextState: state,
-    message: "I need to know if this is your first time enrolling, or if you're updating an existing plan. Please say 'first time' or 'updating'.",
-    isComplete: false,
-  };
-}
+function handleIntentStep(state: EnrollmentState, input: string): EnrollmentResponse {
+  const wantsEnroll =
+    input.includes("enroll") ||
+    input.includes("enrollment") ||
+    input.includes("start retirement") ||
+    input.includes("start my retirement") ||
+    input.includes("start plan") ||
+    input.includes("retirement plan") ||
+    input.includes("sign up");
 
-/**
- * Handle ELIGIBILITY Step
- * Confirms eligibility (mocked as eligible)
- */
-function handleEligibilityStep(state: EnrollmentState, input: string): EnrollmentResponse {
-  // Accept any positive response
-  if (matchesPattern(input, ['yes', 'yeah', 'yep', 'sure', 'okay', 'ok', 'eligible', 'enrolled', 'correct', 'right'])) {
-    return {
-      nextState: {
-        ...state,
-        step: 'PLAN_SELECTION',
-        isEligible: true,
-      },
-      message: "Perfect! You're eligible. Now, which plan would you like? We offer Traditional 401(k) and Roth 401(k). Most people choose Traditional 401(k). Which would you prefer?",
-      isComplete: false,
-    };
-  }
-  
-  // Negative response - provide guidance
-  if (matchesPattern(input, ['no', 'nope', 'not', "don't", "can't", "cannot"])) {
+  if (!wantsEnroll) {
     return {
       nextState: state,
-      message: "I understand you may have questions about eligibility. For this enrollment, let's proceed. Please confirm you're eligible by saying 'yes'.",
+      message: "If you want to enroll, say: “I need to enroll.”",
       isComplete: false,
     };
   }
-  
-  // Invalid input - repeat the question
+
+  const eligible = state.isEligible ?? true;
+  if (!eligible) {
+    return {
+      nextState: { ...state, step: "INELIGIBLE", isEligible: false },
+      message: "I checked your account. You cannot enroll in this plan right now.",
+      isComplete: true,
+    };
+  }
+
   return {
-    nextState: state,
-    message: "Please confirm your eligibility. Say 'yes' if you're eligible for the 401(k) plan.",
+    nextState: {
+      ...state,
+      step: "CURRENT_AGE",
+      isEligible: true,
+      collectedData: { ...state.collectedData },
+    },
+    message: "Good news — you can enroll. How old are you right now?",
     isComplete: false,
   };
 }
 
-/**
- * Handle PLAN_SELECTION Step
- * Confirms plan type (defaults to 401(k))
- */
-function handlePlanSelectionStep(state: EnrollmentState, input: string): EnrollmentResponse {
-  // Check for Roth 401(k)
-  if (matchesPattern(input, ['roth', 'roath'])) {
+function handleEligibilityStep(state: EnrollmentState): EnrollmentResponse {
+  const eligible = state.isEligible ?? true;
+  if (!eligible) {
+    return {
+      nextState: { ...state, step: "INELIGIBLE", isEligible: false },
+      message: "I checked your account. You cannot enroll in this plan right now.",
+      isComplete: true,
+    };
+  }
+  return {
+    nextState: { ...state, step: "CURRENT_AGE", isEligible: true },
+    message: "You can enroll. How old are you right now?",
+    isComplete: false,
+  };
+}
+
+function handleCurrentAgeStep(state: EnrollmentState, input: string): EnrollmentResponse {
+  const age = extractNumber(input);
+  if (age !== null && age >= 14 && age <= 100) {
     return {
       nextState: {
         ...state,
-        step: 'CONTRIBUTION',
-        planType: 'Roth 401(k)',
-        collectedData: {
-          ...state.collectedData,
-          planType: 'Roth 401(k)',
-        },
+        step: "RETIREMENT_AGE",
+        currentAge: age,
+        collectedData: { ...state.collectedData, currentAge: age },
       },
-      message: "Great choice! Roth 401(k) contributions are after-tax, so withdrawals in retirement are tax-free. What percentage of your salary would you like to contribute? Most people start with 6% to get the full employer match.",
+      message: "At what age do you want to stop working?",
       isComplete: false,
     };
   }
-  
-  // Check for Traditional 401(k) or default
-  if (matchesPattern(input, ['traditional', '401k', '401', 'standard', 'regular', 'default', 'yes', 'yeah', 'okay', 'ok', 'sure', 'that', 'one', 'first'])) {
-    return {
-      nextState: {
-        ...state,
-        step: 'CONTRIBUTION',
-        planType: '401(k)',
-        collectedData: {
-          ...state.collectedData,
-          planType: '401(k)',
-        },
-      },
-      message: "Excellent! Traditional 401(k) contributions are pre-tax, which reduces your taxable income now. What percentage of your salary would you like to contribute? Most people start with 6% to get the full employer match.",
-      isComplete: false,
-    };
-  }
-  
-  // Invalid input - repeat the question
   return {
     nextState: state,
-    message: "Please choose either Traditional 401(k) or Roth 401(k). Which would you prefer?",
+    message: "How old are you right now?",
+    isComplete: false,
+  };
+}
+
+function handleRetirementAgeStep(state: EnrollmentState, input: string): EnrollmentResponse {
+  const currentAge = state.currentAge;
+  const retireAge = extractNumber(input);
+  if (currentAge !== undefined && retireAge !== null && retireAge >= currentAge + 1 && retireAge <= 100) {
+    const years = retireAge - currentAge;
+    return {
+      nextState: {
+        ...state,
+        step: "LOCATION",
+        retirementAge: retireAge,
+        yearsToRetirement: years,
+        collectedData: {
+          ...state.collectedData,
+          retirementAge: retireAge,
+          yearsToRetirement: years,
+        },
+      },
+      message: `You have ${years} years to save for retirement. Which country do you work in?`,
+      isComplete: false,
+    };
+  }
+  return {
+    nextState: state,
+    message: "At what age do you want to stop working?",
+    isComplete: false,
+  };
+}
+
+function handleLocationStep(state: EnrollmentState, input: string): EnrollmentResponse {
+  const country = input.trim();
+  if (country.length >= 2) {
+    const currentAge = state.currentAge ?? 0;
+    const years = state.yearsToRetirement ?? 0;
+    const recommend: PlanChoice =
+      currentAge <= 35 || years >= 25 ? "PAY_TAX_NOW" : "PAY_TAX_LATER";
+
+    const recommendedTitle = recommend === "PAY_TAX_NOW" ? "Pay tax now" : "Pay tax later";
+
+    return {
+      nextState: {
+        ...state,
+        step: "PLAN_RECOMMENDATION",
+        workCountry: country,
+        recommendedPlanChoice: recommend,
+        collectedData: {
+          ...state.collectedData,
+          workCountry: country,
+          recommendedPlanChoice: recommend,
+        },
+      },
+      message:
+        `Based on your age and time to retire, I recommend: ${recommendedTitle}. ` +
+        "You can choose the other one if you want. " +
+        "Which one do you want: Pay tax later, or Pay tax now?",
+      isComplete: false,
+    };
+  }
+  return {
+    nextState: state,
+    message: "Which country do you work in?",
+    isComplete: false,
+  };
+}
+
+function handlePlanRecommendationStep(state: EnrollmentState, input: string): EnrollmentResponse {
+  const recommend = state.recommendedPlanChoice ?? "PAY_TAX_LATER";
+  const wantsLater =
+    input.includes("pay tax later") || input === "later" || input.includes("later") || input.includes("traditional") || input.includes("401");
+  const wantsNow =
+    input.includes("pay tax now") || input === "now" || input.includes("now") || input.includes("roth");
+
+  if (!wantsLater && !wantsNow) {
+    const recommendedTitle = recommend === "PAY_TAX_NOW" ? "Pay tax now" : "Pay tax later";
+    return {
+      nextState: state,
+      message:
+        `Based on your age and time to retire, I recommend: ${recommendedTitle}. ` +
+        "You can choose the other one if you want. " +
+        "Choose one: Pay tax later, or Pay tax now.",
+      isComplete: false,
+    };
+  }
+
+  const choice: PlanChoice = wantsNow ? "PAY_TAX_NOW" : "PAY_TAX_LATER";
+  const planType = choice === "PAY_TAX_NOW" ? "Roth 401(k)" : "401(k)";
+
+  return {
+    nextState: {
+      ...state,
+      step: "CONTRIBUTION",
+      selectedPlanChoice: choice,
+      planType,
+      collectedData: {
+        ...state.collectedData,
+        selectedPlanChoice: choice,
+        planType: choice === "PAY_TAX_NOW" ? "Pay tax now" : "Pay tax later",
+      },
+    },
+    message:
+      "How much of your salary do you want to save each month? " +
+      "Many people start with 6%. You can change this later.",
     isComplete: false,
   };
 }
@@ -312,155 +384,116 @@ function handlePlanSelectionStep(state: EnrollmentState, input: string): Enrollm
  * Parses percentage or dollar amount and validates
  */
 function handleContributionStep(state: EnrollmentState, input: string): EnrollmentResponse {
-  // Try to extract percentage
-  const percentageMatch = input.match(/(\d+(?:\.\d+)?)\s*%/);
-  if (percentageMatch) {
-    const percentage = parseFloat(percentageMatch[1]);
-    if (percentage >= 1 && percentage <= 100) {
-      return {
-        nextState: {
-          ...state,
-          step: 'INVESTMENT',
-          contributionPercentage: percentage,
-          collectedData: {
-            ...state.collectedData,
-            contributionPercentage: percentage,
-          },
-        },
-        message: `Perfect! You're contributing ${percentage}% of your salary. Now, how would you like to invest? You can choose DEFAULT for automatic allocation, MANUAL to select funds yourself, or ADVISOR for personalized guidance. Which would you prefer?`,
-        isComplete: false,
-      };
-    } else {
-      return {
-        nextState: state,
-        message: "Please enter a percentage between 1% and 100%. Most people start with 6% to get the full employer match.",
-        isComplete: false,
-      };
-    }
-  }
-  
-  // Try to extract just a number (assume percentage if reasonable)
-  const numberMatch = input.match(/(\d+(?:\.\d+)?)/);
-  if (numberMatch) {
-    const number = parseFloat(numberMatch[1]);
-    if (number >= 1 && number <= 100) {
-      // Assume it's a percentage
-      return {
-        nextState: {
-          ...state,
-          step: 'INVESTMENT',
-          contributionPercentage: number,
-          collectedData: {
-            ...state.collectedData,
-            contributionPercentage: number,
-          },
-        },
-        message: `Perfect! You're contributing ${number}% of your salary. Now, how would you like to invest? You can choose DEFAULT for automatic allocation, MANUAL to select funds yourself, or ADVISOR for personalized guidance. Which would you prefer?`,
-        isComplete: false,
-      };
-    } else if (number >= 100) {
-      // Assume it's a dollar amount
-      return {
-        nextState: {
-          ...state,
-          step: 'INVESTMENT',
-          contributionAmount: number,
-          collectedData: {
-            ...state.collectedData,
-            contributionAmount: number,
-          },
-        },
-        message: `Great! You're contributing $${number.toLocaleString()} per year. Now, how would you like to invest? You can choose DEFAULT for automatic allocation, MANUAL to select funds yourself, or ADVISOR for personalized guidance. Which would you prefer?`,
-        isComplete: false,
-      };
-    }
-  }
-  
-  // Check for common percentage phrases
-  if (matchesPattern(input, ['six', '6'])) {
+  const unsure =
+    input.includes("don't know") ||
+    input.includes("dont know") ||
+    input.includes("not sure") ||
+    input.includes("no idea") ||
+    input.includes("you pick") ||
+    input.includes("whatever");
+
+  const pctFromPercent = (() => {
+    const m = input.match(/(\d+(?:\.\d+)?)\s*%/);
+    if (!m) return null;
+    const v = parseFloat(m[1]);
+    return Number.isFinite(v) ? v : null;
+  })();
+
+  const pctFromNumber = pctFromPercent === null ? extractNumber(input) : null;
+  const pct = unsure ? 6 : pctFromPercent ?? pctFromNumber;
+
+  if (pct !== null && pct >= 1 && pct <= 100) {
     return {
       nextState: {
         ...state,
-        step: 'INVESTMENT',
-        contributionPercentage: 6,
-        collectedData: {
-          ...state.collectedData,
-          contributionPercentage: 6,
-        },
+        step: "MONEY_HANDLING",
+        contributionPercentage: pct,
+        collectedData: { ...state.collectedData, contributionPercentage: pct },
       },
-      message: "Perfect! You're contributing 6% of your salary, which will get you the full employer match. Now, how would you like to invest? You can choose DEFAULT for automatic allocation, MANUAL to select funds yourself, or ADVISOR for personalized guidance. Which would you prefer?",
+      message:
+        "How do you want your money handled? " +
+        "Say: Let the system handle it. " +
+        "Or: I want to choose myself. " +
+        "Or: Talk to an advisor later.",
       isComplete: false,
     };
   }
-  
-  // Invalid input - repeat the question
+
   return {
     nextState: state,
-    message: "Please tell me what percentage of your salary you'd like to contribute, for example '6 percent' or '10%'. Most people start with 6% to get the full employer match.",
+    message:
+      "How much of your salary do you want to save each month? " +
+      "Many people start with 6%. You can change this later.",
     isComplete: false,
   };
 }
 
-/**
- * Handle INVESTMENT Step
- * Accepts DEFAULT, MANUAL, or ADVISOR
- */
-function handleInvestmentStep(state: EnrollmentState, input: string): EnrollmentResponse {
-  // Check for DEFAULT
-  if (matchesPattern(input, ['default', 'automatic', 'auto', 'recommended', 'suggested', 'easy', 'simple'])) {
+function handleMoneyHandlingStep(state: EnrollmentState, input: string): EnrollmentResponse {
+  const wantsSystem =
+    input.includes("system") ||
+    input.includes("handle it") ||
+    input.includes("let the system") ||
+    input.includes("automatic") ||
+    input.includes("default");
+
+  const wantsManual =
+    input.includes("choose myself") ||
+    input.includes("i want to choose") ||
+    input.includes("myself") ||
+    input.includes("manual");
+
+  const wantsAdvisor =
+    input.includes("advisor") ||
+    input.includes("talk to an advisor") ||
+    input.includes("advisor later") ||
+    input.includes("later");
+
+  if (wantsManual) {
     return {
       nextState: {
         ...state,
-        step: 'REVIEW',
-        investmentStrategy: 'DEFAULT',
-        collectedData: {
-          ...state.collectedData,
-          investmentStrategy: 'DEFAULT',
-        },
+        step: "MANUAL_RISK",
+        investmentStrategy: "MANUAL",
+        collectedData: { ...state.collectedData, investmentStrategy: "MANUAL" },
       },
-      message: "Great! You've chosen the default automatic allocation. Let me review your selections with you.",
+      message: "How much ups and downs are you okay with?",
       isComplete: false,
     };
   }
-  
-  // Check for MANUAL → start manual investment sub-flow (Risk → Funds → Allocation)
-  if (matchesPattern(input, ['manual', 'myself', 'choose', 'select', 'pick', 'custom', 'own'])) {
+
+  if (wantsAdvisor) {
     return {
       nextState: {
         ...state,
-        step: 'MANUAL_RISK',
-        investmentStrategy: 'MANUAL',
-        collectedData: {
-          ...state.collectedData,
-          investmentStrategy: 'MANUAL',
-        },
+        step: "REVIEW",
+        investmentStrategy: "ADVISOR",
+        collectedData: { ...state.collectedData, investmentStrategy: "ADVISOR" },
       },
-      message: "You’ll pick your own funds. First, how much risk are you comfortable with?",
+      message: "Review your choices below.",
       isComplete: false,
     };
   }
-  
-  // Check for ADVISOR
-  if (matchesPattern(input, ['advisor', 'adviser', 'guidance', 'help', 'assistance', 'personalized', 'professional'])) {
+
+  if (wantsSystem) {
     return {
       nextState: {
         ...state,
-        step: 'REVIEW',
-        investmentStrategy: 'ADVISOR',
-        collectedData: {
-          ...state.collectedData,
-          investmentStrategy: 'ADVISOR',
-        },
+        step: "REVIEW",
+        investmentStrategy: "DEFAULT",
+        collectedData: { ...state.collectedData, investmentStrategy: "DEFAULT" },
       },
-      message: "Excellent! You'll work with an advisor for personalized guidance. Let me review your selections with you.",
+      message: "Review your choices below.",
       isComplete: false,
     };
   }
-  
-  // Invalid input - repeat the question
+
   return {
     nextState: state,
-    message: "Please choose one: DEFAULT for automatic allocation, MANUAL to select funds yourself, or ADVISOR for personalized guidance. Which would you prefer?",
+    message:
+      "How do you want your money handled? " +
+      "Say: Let the system handle it. " +
+      "Or: I want to choose myself. " +
+      "Or: Talk to an advisor later.",
     isComplete: false,
   };
 }
@@ -481,13 +514,13 @@ function handleManualRiskStep(state: EnrollmentState, input: string): Enrollment
         manualRiskLevel: level,
         collectedData: { ...state.collectedData, manualRiskLevel: level },
       },
-      message: `Got it, ${level}. Next, pick one fund per category.`,
+      message: "Okay. Next, pick one fund in each group.",
       isComplete: false,
     };
   }
   return {
     nextState: state,
-    message: "Choose how much risk you’re comfortable with: Conservative, Moderate, Growth, or Aggressive.",
+    message: "How much ups and downs are you okay with?",
     isComplete: false,
   };
 }
@@ -512,14 +545,14 @@ function handleManualFundsStep(state: EnrollmentState, input: string): Enrollmen
           manualSelectedFundIds: ids,
           manualAllocations: allocations,
         },
-        message: "Now set the percentage for each fund. Total must equal 100%.",
+        message: "How do you want to split your money?",
         isComplete: false,
       };
     }
   }
   return {
     nextState: state,
-    message: "Select at least one fund in each category, then continue.",
+    message: "Pick one fund in each group, then continue.",
     isComplete: false,
   };
 }
@@ -554,21 +587,21 @@ function handleManualAllocationStep(state: EnrollmentState, input: string): Enro
             manualAllocations: alloc,
           },
         },
-        message: "Allocation looks good. Here’s your summary.",
+        message: "Split looks good. Review your choices below.",
         isComplete: false,
       };
     }
     if (validIds) {
       return {
         nextState: state,
-        message: `Total is ${sum.toFixed(0)}%. Adjust so it equals 100%.`,
+        message: "That split doesn't add up yet. Please adjust it and try again.",
         isComplete: false,
       };
     }
   }
   return {
     nextState: state,
-    message: "Set a percentage for each fund. Total must equal 100%.",
+    message: "How do you want to split your money?",
     isComplete: false,
   };
 }
@@ -578,160 +611,70 @@ function handleManualAllocationStep(state: EnrollmentState, input: string): Enro
  * Summarizes selections and asks for confirmation
  */
 function handleReviewStep(state: EnrollmentState, input: string): EnrollmentResponse {
-  // Build summary message
-  const summary = buildReviewSummary(state);
-  
-  // Check for confirmation
-  if (matchesPattern(input, ['yes', 'yeah', 'yep', 'correct', 'right', 'confirm', 'proceed', 'submit', 'finish', 'complete', 'okay', 'ok'])) {
+  const yes = matchesPattern(input, ["yes", "yep", "ok", "okay", "submit", "confirm"]);
+  const no = matchesPattern(input, ["no", "not now", "later"]);
+  const edit = matchesPattern(input, ["edit", "change"]);
+
+  if (yes) {
     return {
-      nextState: {
-        ...state,
-        step: 'CONFIRMED',
-      },
-      message: "Perfect! Your enrollment has been submitted successfully. You'll receive a confirmation email shortly. Thank you for enrolling in your retirement plan!",
+      nextState: { ...state, step: "CONFIRMED" },
+      message: "Done. I submitted your enrollment.",
       isComplete: true,
     };
   }
-  
-  // Manual flow: "edit allocation" / "edit selection" → back to MANUAL_ALLOCATION
-  if (state.investmentStrategy === 'MANUAL' && matchesPattern(input, ['edit', 'change allocation', 'change funds', 'change selection', 'go back'])) {
+
+  if (edit) {
+    if (state.investmentStrategy === "MANUAL") {
+      return {
+        nextState: { ...state, step: "MANUAL_ALLOCATION" },
+        message: "Okay. You can change how you split your money.",
+        isComplete: false,
+      };
+    }
     return {
-      nextState: { ...state, step: 'MANUAL_ALLOCATION' },
-      message: "You can adjust your allocation below.",
+      nextState: { ...state, step: "MONEY_HANDLING" },
+      message: "Okay. How do you want your money handled?",
       isComplete: false,
     };
   }
-  
-  // Default / Advisor: "edit selection" / "edit investment" → back to INVESTMENT
-  if ((state.investmentStrategy === 'DEFAULT' || state.investmentStrategy === 'ADVISOR') && matchesPattern(input, ['edit', 'edit selection', 'edit investment', 'change selection', 'change investment'])) {
+
+  if (no) {
     return {
-      nextState: { ...state, step: 'INVESTMENT' },
-      message: "You can change your investment choice below.",
+      nextState: state,
+      message: "Okay. You can change this later. Do you want me to submit this now?",
       isComplete: false,
     };
   }
-  
-  // Check for changes (full restart)
-  if (matchesPattern(input, ['no', 'change', 'modify', 'different', 'wrong', 'start over'])) {
-    return {
-      nextState: {
-        ...state,
-        step: 'START',
-        collectedData: {},
-      },
-      message: "No problem! Let's start over. Are you enrolling for the first time, or updating your existing plan?",
-      isComplete: false,
-    };
-  }
-  
-  // Show summary and ask for confirmation
+
+  const planLabel =
+    state.selectedPlanChoice === "PAY_TAX_NOW" ? "Pay tax now" : "Pay tax later";
+  const savePct = state.contributionPercentage ?? 6;
+  const handling =
+    state.investmentStrategy === "MANUAL"
+      ? "You choose yourself"
+      : state.investmentStrategy === "ADVISOR"
+      ? "Talk to an advisor later"
+      : "Let the system handle it";
+
   return {
     nextState: state,
-    message: `${summary} Does this look correct? Say 'yes' to confirm or 'no' to start over.`,
+    message:
+      `Plan: ${planLabel}. ` +
+      `Saving: ${savePct}%. ` +
+      `How your money is handled: ${handling}. ` +
+      "You can change this later. Do you want me to submit this now?",
     isComplete: false,
   };
 }
 
-/**
- * Build Review Summary
- * Creates a summary message of all collected data
- */
-function buildReviewSummary(state: EnrollmentState): string {
-  const parts: string[] = [];
-  
-  parts.push("Here's a summary of your enrollment:");
-  
-  if (state.collectedData.planType) {
-    parts.push(`Plan type: ${state.collectedData.planType}`);
-  }
-  
-  if (state.collectedData.contributionPercentage !== undefined) {
-    parts.push(`Contribution: ${state.collectedData.contributionPercentage}% of your salary`);
-  } else if (state.collectedData.contributionAmount !== undefined) {
-    parts.push(`Contribution: $${state.collectedData.contributionAmount.toLocaleString()} per year`);
-  }
-  
-  if (state.collectedData.investmentStrategy) {
-    const strategyText = {
-      'DEFAULT': 'Default automatic allocation',
-      'MANUAL': 'Manual fund selection',
-      'ADVISOR': 'Advisor-guided investment',
-    }[state.collectedData.investmentStrategy] || state.collectedData.investmentStrategy;
-    parts.push(`Investment strategy: ${strategyText}`);
-  }
-  
-  if (state.collectedData.manualRiskLevel) {
-    parts.push(`Risk comfort: ${state.collectedData.manualRiskLevel}`);
-  }
-  if (state.collectedData.manualAllocations && Object.keys(state.collectedData.manualAllocations).length) {
-    const allocParts = Object.entries(state.collectedData.manualAllocations)
-      .map(([, pct]) => `${pct}%`)
-      .join(', ');
-    parts.push(`Allocation: ${allocParts} (100% total)`);
-  }
-  
-  return parts.join(' ');
+function extractNumber(input: string): number | null {
+  const m = input.match(/(\d+(?:\.\d+)?)/);
+  if (!m) return null;
+  const v = parseFloat(m[1]);
+  return Number.isFinite(v) ? v : null;
 }
 
-/**
- * Check if input is an unrelated question
- * Returns true if the input seems unrelated to the current enrollment step
- */
-function isUnrelatedQuestion(input: string, currentStep: EnrollmentStep): boolean {
-  // Common unrelated question patterns
-  const unrelatedPatterns = [
-    /^what (is|are|can|do|does|will|would|should|how)/i,
-    /^how (do|does|can|will|would|should|much|many|long)/i,
-    /^tell me (about|more)/i,
-    /^explain/i,
-    /^help (me|with)/i,
-    /^can you (tell|explain|help|show)/i,
-    /^i (want|need|would like) to (know|learn|understand|see)/i,
-  ];
-  
-  // Allow questions that are relevant to enrollment
-  const enrollmentKeywords = [
-    'enroll', 'enrollment', 'plan', 'contribution', 'invest', 'investment',
-    '401k', 'roth', 'traditional', 'percentage', 'percent', 'amount',
-    'default', 'manual', 'advisor', 'confirm', 'review', 'eligibility',
-  ];
-  
-  // Check if it matches unrelated patterns
-  const isUnrelatedPattern = unrelatedPatterns.some(pattern => pattern.test(input));
-  
-  // But allow if it contains enrollment keywords
-  const hasEnrollmentKeyword = enrollmentKeywords.some(keyword => input.includes(keyword));
-  
-  return isUnrelatedPattern && !hasEnrollmentKeyword;
-}
-
-/**
- * Get response for unrelated questions
- * Provides polite redirection back to enrollment flow
- */
-function getUnrelatedQuestionResponse(currentStep: EnrollmentStep): string {
-  const stepMessages: Record<EnrollmentStep, string> = {
-    'START': "I'm here to help you enroll in your retirement plan. Are you enrolling for the first time, or updating your existing plan?",
-    'ELIGIBILITY': "Let's focus on your enrollment. Are you currently eligible for the 401(k) plan?",
-    'PLAN_SELECTION': "Let's continue with your enrollment. Which plan would you like: Traditional 401(k) or Roth 401(k)?",
-    'CONTRIBUTION': "Let's continue with your enrollment. What percentage of your salary would you like to contribute?",
-    'INVESTMENT': "Let's continue with your enrollment. How would you like to invest: DEFAULT, MANUAL, or ADVISOR?",
-    'MANUAL_RISK': "Choose how much risk you're comfortable with: Conservative, Moderate, Growth, or Aggressive.",
-    'MANUAL_FUNDS': "Pick one fund per category, then continue.",
-    'MANUAL_ALLOCATION': "Set the percentage for each fund. Total must equal 100%.",
-    'REVIEW': "Let's finish your enrollment. Does the summary look correct?",
-    'CONFIRMED': "Your enrollment is complete. Is there anything else you'd like to know?",
-  };
-  
-  return stepMessages[currentStep] || "Let's continue with your enrollment.";
-}
-
-/**
- * Matches Pattern Helper
- * Checks if input matches any of the given patterns (case-insensitive)
- */
 function matchesPattern(input: string, patterns: string[]): boolean {
-  return patterns.some(pattern => 
-    input.includes(pattern.toLowerCase())
-  );
+  const s = input.toLowerCase();
+  return patterns.some((p) => s.includes(p.toLowerCase()));
 }

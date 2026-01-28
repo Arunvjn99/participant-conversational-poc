@@ -1062,7 +1062,13 @@ Focus ONLY on US retirement topics.`
   }, [isDarkMode]);
 
   return (
-    <div className={`min-h-screen flex flex-col w-full items-center p-2 sm:p-4 md:p-6 lg:p-8 transition-colors duration-300 relative justify-start`}>
+    <div
+      className={`
+        min-h-screen flex flex-col w-full items-center p-2 sm:p-4 md:p-6 lg:p-8
+        transition-colors duration-300 relative justify-start
+        ${isDarkMode ? 'text-gray-100' : 'text-gray-800'}
+      `}
+    >
       {/* Animated Gradient Orbs for Depth - Responsive */}
       {!isDarkMode && (
         <>
@@ -1079,8 +1085,10 @@ Focus ONLY on US retirement topics.`
         </>
       )}
       
-      {/* Glass Overlay (no base background; page-level wrapper provides gradient) */}
-      <div className="absolute inset-0 backdrop-blur-2xl" style={{ 
+      {/* Glass Overlay (page-level wrapper provides gradient; this adds subtle tint + blur) */}
+      <div
+        className={`absolute inset-0 backdrop-blur-2xl ${isDarkMode ? 'bg-black/25' : 'bg-white/18'}`}
+        style={{ 
         backdropFilter: 'blur(40px) saturate(180%)',
         WebkitBackdropFilter: 'blur(40px) saturate(180%)',
       }}></div>
@@ -1372,7 +1380,15 @@ Focus ONLY on US retirement topics.`
       )}
 
       {/* Fixed footer: suggested questions + input bar - always at bottom of viewport while page scrolls */}
-      <div className={`fixed bottom-0 left-0 right-0 z-20 w-full pt-2 pb-2 sm:pb-3 md:pb-4 ${isDarkMode ? 'bg-gradient-to-t from-gray-900 via-gray-900/98 to-gray-900/95' : 'bg-gradient-to-t from-white via-white/98 to-white/95'}`}>
+      <div
+        className={`
+          fixed bottom-0 left-0 right-0 z-20 w-full pt-2 pb-2 sm:pb-3 md:pb-4
+          ${isDarkMode
+            ? 'bg-gradient-to-t from-gray-900 via-gray-900/98 to-gray-900/70'
+            : 'bg-gradient-to-t from-indigo-50/95 via-blue-50/85 to-transparent'}
+          backdrop-blur-xl
+        `}
+      >
         {/* Suggested Questions - above input bar */}
         {!userText && (
           <div className="w-full max-w-4xl mx-auto px-2 sm:px-3 md:px-4 pb-2">
