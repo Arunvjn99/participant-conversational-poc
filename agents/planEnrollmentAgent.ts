@@ -192,7 +192,7 @@ export function getEnrollmentResponse(
     default:
       return {
         nextState: state,
-        message: "To start enrollment, say: “I need to enroll.”",
+        message: "To get started, say or select: “I want to enroll.”",
         isComplete: false,
       };
   }
@@ -211,7 +211,7 @@ function handleIntentStep(state: EnrollmentState, input: string): EnrollmentResp
   if (!wantsEnroll) {
     return {
       nextState: state,
-      message: "If you want to enroll, say: “I need to enroll.”",
+      message: "To get started, say or select: “I want to enroll.”",
       isComplete: false,
     };
   }
@@ -232,7 +232,7 @@ function handleIntentStep(state: EnrollmentState, input: string): EnrollmentResp
       isEligible: true,
       collectedData: { ...state.collectedData },
     },
-    message: "Good news — you can enroll. How old are you right now?",
+    message: "Thanks — let’s get started with enrollment. How old are you right now?",
     isComplete: false,
   };
 }
@@ -248,7 +248,7 @@ function handleEligibilityStep(state: EnrollmentState): EnrollmentResponse {
   }
   return {
     nextState: { ...state, step: "CURRENT_AGE", isEligible: true },
-    message: "You can enroll. How old are you right now?",
+    message: "Okay — let’s get started. How old are you right now?",
     isComplete: false,
   };
 }
@@ -267,9 +267,26 @@ function handleCurrentAgeStep(state: EnrollmentState, input: string): Enrollment
       isComplete: false,
     };
   }
+
+  if (age !== null && age < 14) {
+    return {
+      nextState: state,
+      message: "That seems a bit low for retirement enrollment. Please enter your current age.",
+      isComplete: false,
+    };
+  }
+
+  if (age !== null && age > 100) {
+    return {
+      nextState: state,
+      message: "That age looks higher than expected. Please enter your current age.",
+      isComplete: false,
+    };
+  }
+
   return {
     nextState: state,
-    message: "How old are you right now?",
+    message: "I didn’t catch a valid age. Please enter your current age in years.",
     isComplete: false,
   };
 }
@@ -325,6 +342,7 @@ function handleLocationStep(state: EnrollmentState, input: string): EnrollmentRe
         },
       },
       message:
+        "Based on your details, here are the plans available to you. " +
         `Based on your age and time to retire, I recommend: ${recommendedTitle}. ` +
         "You can choose the other one if you want. " +
         "Which one do you want: Pay tax later, or Pay tax now?",
@@ -350,6 +368,7 @@ function handlePlanRecommendationStep(state: EnrollmentState, input: string): En
     return {
       nextState: state,
       message:
+        "Based on your details, here are the plans available to you. " +
         `Based on your age and time to retire, I recommend: ${recommendedTitle}. ` +
         "You can choose the other one if you want. " +
         "Choose one: Pay tax later, or Pay tax now.",
